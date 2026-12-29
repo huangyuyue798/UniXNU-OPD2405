@@ -1,0 +1,42 @@
+{
+  "snapshot_date": "2026-12-29",
+  "gpu_model": "Arm Mali-G615 MC6 (Valhall CSF, firmware interface v2.5.0, GPU_ID prefix 0xb8a3)",
+  "naming_note": "L0/L1/L2/L3 here are the OpdMali driver-internal CSF bring-up stages (GPUEB power; LPAE AS0 + GLB_PING; CSG ring + BO mapping + CS job; multi-BO stress), NOT the older roadmap label where L2 meant user-space Metal API.",
+  "hardware_test_method": {
+    "run_command": "python tools/unixnu_shell.py --mali --timeout 90 \"echo START_GPU\"",
+    "command_flags": 2,
+    "kernel_phase": "WP60 Phase B in opd_log_flush_thread (calls opd_mali_probe_entry, opd_mali_l2_start_after_l1, opd_mali_l3_start_after_l2)",
+    "report_format": "P2M r=<diag_result> id=<gpuid> p=<ping_ok> L2=<l2_result> / L3 r=<l3_result> bo=<bo_cnt> iso=<iso_ok> st=<stage> / S ok=<ok> fl=<fail> us=<min>/<avg>/<max> f=<fault>",
+    "provenance_document": "Original local handoff: HANDOFF_OPD2405_CAMERA_FREE_DESKTOP_2026-12-26.md section 7.5 (Mali GPU L1/L2/L3 tests), confirmed by driver pass criteria."
+  },
+  "verified_libraries": {
+    "l1_libOpdMali_a_source": "drivers/MaliG615_main (archived in drivers/MaliG615/core/)",
+    "l2fix_archive": {
+      "name": "libOpdMaliL2Fix.a",
+      "size_bytes": 208272,
+      "sha256": "ad57d0a1ca7c5d3b989e64e006347d4bbb9cd4f89b2a497ffed282273709ee77",
+      "source_dir": "drivers/MaliG615/L3/ring_fix/src"
+    },
+    "l3fix_archive": {
+      "name": "libOpdMaliL3Fix.a",
+      "size_bytes": 107952,
+      "sha256": "1c98df3dacce97a6249862fc36db5c321171660fec9276f32aa5bded7e5086bf",
+      "source_dir": "drivers/MaliG615/L3/ring_fix/src"
+    },
+    "linking_note": "Link ring_fix L2Fix and L3Fix INSTEAD of the old L2/L3 archives (never both, would cause duplicate symbols); keep -force_load."
+  },
+  "on_device_results": {
+    "stage_L0_gpueb_power_clock": {"status": "PASS", "notes": "GPR13 magic 0x02812969, OPP idx=5 (350 MHz, target=1), BG3D gate ungated via CLR(+0x08)"},
+    "stage_L1_lpa_as0_csf_ping": {"status": "PASS", "summary_fields": "P2M r=300 p=1"},
+    "stage_L2_csg_ring_bo_cs_job": {"status": "PASS", "summary_fields": "L2=300", "meaning": "CSG0 START+ENDPOINT_CONFIG acked, 5-instruction CS stream executed on GPU, target BO magic words written by GPU and verified by CPU"},
+    "stage_L3_multi_bo_stress": {"status": "PASS", "summary_fields": "L3 r=300 bo=16 iso=16 S ok=256 fl=0 f=0", "meaning": "16 BOs with isolated cookies all pass (iso==bo_cnt=16) and 256 consecutive job submissions all succeed (ok=256, fail=0, fault=0)"}
+  },
+  "hardware_constraints": {
+    "bg3d_clock_gate": "MTK mfgcfg setclr is non-inverted: write CLR (0x08) to UNGATE/enable clock; write SET (0x04) to gate OFF. Older docs had this reversed.",
+    "opp_safety": "dual-buck=0, only CMD_COMMIT target=1 (TARGET_GPU), working table 6 entries {950,880,800,610,430,350} MHz; avoid PMIC brownout."
+  },
+  "not_yet_completed": [
+    "User-space Metal API acceleration (IOKit IOGPU/IOAccelerator provider, IOSurface backing share, Metal plugin bundle, MSL/AIR->SPIR-V->Mesa PanVK shader pipeline)",
+    "Running CSF engine concurrently with full WindowServer desktop session under all G1/G2 metrics"
+  ]
+}
