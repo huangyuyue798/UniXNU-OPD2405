@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>org.opd2405.SwiftShaderMetal</string>
+	<key>CFBundleExecutable</key>
+	<string>SwiftShaderMetal</string>
+	<key>CFBundleName</key>
+	<string>SwiftShaderMetal</string>
+	<key>CFBundlePackageType</key>
+	<string>BNDL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>CFBundleSupportedPlatforms</key>
+	<array>
+		<string>MacOSX</string>
+	</array>
+	<key>LSMinimumSystemVersion</key>
+	<string>27.3</string>
+	<!-- Principal class MUST be an Objective-C subclass of _MTLDevice (normally IOGPUMetalDevice
+	     on macOS 27.3, implementing -initWithAcceleratorPort:). Kernel registry property
+	     MetalPluginName on the IOAccelerator service selects the bundle directory name
+	     <MetalPluginName>.bundle (so kernel property must equal SwiftShaderMetal here unless
+	     overridden via ss-plugin-name). MetalPluginClassName is an optional kernel registry
+	     override key; if omitted, NSPrincipalClass / principalClass is used. -->
+	<key>NSPrincipalClass</key>
+	<string>SwiftShaderMetalDevice</string>
+</dict>
+</plist>

@@ -1,0 +1,14 @@
+# UniXNU format 2 feeds - exact key names from tb365fc/main/feeds.toml.
+# The SoC layer is local (../UniXNU-mt6897-common) so the CLI works offline.
+# Once pushed to GitHub, replace `local` with git + commit for reproducibility.
+
+[[source]]
+name   = "mt6897"
+kind   = "soc"
+local  = "../UniXNU-mt6897-common"
+
+# [[source]]
+# name = "MaliG615"
+# kind = "component"
+# git  = "https://github.com/<owner>/MaliG615.git"
+# commit = "REQUIRED"

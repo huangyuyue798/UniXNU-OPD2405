@@ -1,0 +1,11 @@
+{
+  "image": "boot-p0-g1-fix2.img",
+  "size_bytes": 40878080,
+  "sha256": "4f72016842a6470769b4c67dd141de9b35be3fd2802e801ba1f1ec4c1d1bb58a",
+  "inner_kernel_sha256_prefix": "b198d26b",
+  "pcb_c_sha256": "5c9a10ebb00c8efff041f18a33ff1263cf708ece0e4ecf4f9c3c7f88b35a04aa",
+  "libArmCpu_a_sha256_prefix16": "741f4b028e592ec2",
+  "kern_exec_fix2_sha256_prefix": "3c739178",
+  "reference_g2_swcomp98_sha256": "a4209286d98f23d07f8f4e2a8f70fdade92e9dc9c3ddf18e277e5bc1ab2f2208",
+  "note": "Metadata only; compiled boot images and Apple-derived binaries are intentionally not redistributed."
+}

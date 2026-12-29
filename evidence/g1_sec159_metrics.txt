@@ -1,0 +1,25 @@
+=== OPDG1M01 SUMMARY sec159_g1_fix2 (pull 262144 B, hdr b'OPDLOG01') ===
+S60: now=167.609s arm=47.748s window_el=119.861s mon_hb=236 tcb_hb=236 s60_ok=235
+OPDG1M01 OK: tick=236 window_el=119.860s max_mon_gap_ms=544
+cpu | mpidr     | max_irq_ms | irq_ep(>0.5s) | max_cs_ms | cs_ep(>0.5s)
+ 0  | 0x81000000 |          0 |             0 |         0 |           0
+ 1  | 0x81000100 |          0 |             0 |         0 |           0
+ 2  | 0x81000200 |          0 |             0 |         0 |           0
+ 3  | 0x81000300 |          0 |             0 |         0 |           0
+ 4  | 0x81000400 |          0 |             0 |         0 |           0
+ 5  | 0x81000500 |          0 |             0 |         0 |           0
+ 6  | 0x81000600 |          0 |             0 |         0 |           0
+ 7  | 0x81000700 |          0 |             0 |         0 |           0
+distinct CPUs present: [0, 1, 2, 3, 4, 5, 6, 7] (count=8)
+launchd: first_el=25149ms alive_ticks=187 last_pid=1 last_alive_el=119860ms
+WindowServer: first_el=36389ms alive_ticks=165 last_pid=168 last_alive_el=119860ms miss_after_seen_ticks=0
+
+[PASS] 8 distinct CPU cores present (8/8)
+[PASS] IRQ stall >0.5s: episodes=0, max_irq_ms=0
+[PASS] CS stall >0.5s: episodes=0, max_cs_ms=0
+[PASS] launchd alive at final S60 tick (pid=1, alive_ticks=187)
+[PASS] WindowServer exec & alive to final S60 tick (last_pid=168, first_el=36389ms, miss_ticks=0)
+
+=== EXISTING _g0_analyze_s60_s61.py ===
+
+LOG: WP72 LAUNCHD window end el=120s (limit 120s) -> final dump + slot _a + PSCI ATF reset

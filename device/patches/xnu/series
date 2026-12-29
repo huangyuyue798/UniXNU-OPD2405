@@ -1,0 +1,7 @@
+# XNU patch series for opd2405 (board-level, applied after arch/soc/os series).
+# 0010/0011 ported from tb375fc (same SoC MT6897) for RAM/bootstrap support.
+0010-opd2405-ram12g-start-s.patch
+0011-opd2405-kmem-io-128m.patch
+0012-opd2405-kernel-stack-shift.patch
+0013-opd2405-single-boot-page-cursor.patch
+0015-opd2405-watchpoint-catch.patch

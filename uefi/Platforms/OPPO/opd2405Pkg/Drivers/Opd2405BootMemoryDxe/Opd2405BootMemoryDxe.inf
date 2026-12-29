@@ -1,0 +1,39 @@
+[Defines]
+  INF_VERSION                    = 0x0001001B
+  BASE_NAME                      = Opd2405BootMemoryDxe
+  FILE_GUID                      = D855B953-83DF-47FF-B4D4-138C3A3666A7
+  MODULE_TYPE                    = DXE_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = Opd2405BootMemoryDxeEntry
+
+[Sources]
+  Opd2405BootMemoryDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  MdeModulePkg/MdeModulePkg.dec
+  SiliciumPkg/SiliciumPkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  CacheMaintenanceLib
+  DebugLib
+  DxeServicesTableLib
+  FdtLib
+  HobLib
+  IoLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+
+[Guids]
+  gSiliciumEntryArgHobGuid                      ## CONSUMES
+
+[Protocols]
+  gEfiBlockIoProtocolGuid                       ## PRODUCES
+  gEfiSdMmcPassThruProtocolGuid                 ## CONSUMES
+  gEfiDevicePathProtocolGuid                    ## PRODUCES
+  gEfiCpuArchProtocolGuid                       ## CONSUMES
+
+[Depex]
+  gEfiCpuArchProtocolGuid

@@ -1,0 +1,185 @@
+# UniXNU format 2 board configuration - OPPO Pad 3 (OPD2405)
+# KEY NAMES match UniXNU/examples/device/board.toml and tb365fc/main/board.toml.
+# Every value marked REQUIRED MUST be replaced from the collection kit before
+# example = false and a real build. See docs/hardware-inventory.md.
+
+schema_version = 2
+
+[board]
+name         = "opd2405"
+example      = false             # real board: values from OPD2405 boot FDT (shuilimeiyu/opd2405-mainline)
+soc          = "MT6897"          # CONFIRMED live: ro.board.platform=mt6897 / ro.soc.model=MT6897
+soc_source   = "mt6897"
+os_profile   = "macos-27.3-26C5035r"
+description  = "OPPO Pad 3 (OPD2405 / OP6159L1 / k6897v1_64), MT6897, macOS 27.3 arm64e XNU port"
+kit          = "opd2405"
+
+[arch]
+page_size    = 16384             # 16 KiB CPU pages + 4 KiB GPU SMMU (hybrid)
+
+[components]
+# Arrays REPLACE inherited lists - must list the COMPLETE set.
+include = [
+    "ArmDTPlatform",
+    "ArmCpu",
+    "SoftwareAES",
+    "AppleKeyStoreState",
+    "XnuPrelink",
+    "DarwinBoot",
+]
+
+[kernel]
+defconfig        = "opd2405_defconfig"
+config_fragments = [
+    "arch:configs/common.config",
+    "soc:configs/mt6897.config",
+    "os:configs/macos.config",
+]
+patch_series = [
+    "arch:patches/xnu/series",
+    "soc:patches/xnu/series",
+    "os:patches/xnu/series",
+    "device:patches/xnu/series",
+]
+# Ordered archive recipes run between the bootstrap pass and the real link
+# (arch profile arm64e enables BUILD_ARCHIVES, SOURCE_CORECRYPTO14, SOURCE_PTHREAD,
+# ARM_DT_PLATFORM, ARMCPU, NATIVE_AES; os macos.config selects prelinked crypto).
+archives = [
+    "build-corecrypto-14.py",
+    "build-corecrypto-14.py --namespace",
+    "component:ArmDTPlatform",
+    "component:ArmCpu",
+    "build-mtk-ufs.py",
+    "build-libpthread-kernel.py",
+    "component:SoftwareAES",
+    "build-software-aes-bindings.py",
+    "component:AppleKeyStoreState",
+    "build-link-stubs.py",
+]
+
+[device_tree]
+source       = "device:dts/opd2405.dts"
+include_dirs = ["soc:dts"]
+
+[firmware]
+# Checkout: uefi-opd2405 (Mu-Silicium layout). Verified 2026-12-22 against
+# Platforms/OPPO/opd2405Pkg/opd2405.dsc: OUTPUT_DIRECTORY = Build/opd2405Pkg,
+# FLASH_DEFINITION = opd2405Pkg/opd2405.fdf, [FD.SILICIUM_UEFI] 4 MiB at
+# 0x40000000 (Resources/Configs/opd2405.toml [uefi_fd]).
+config     = "opd2405"
+dsc        = "Platforms/OPPO/opd2405Pkg/opd2405.dsc"
+fd         = "Build/opd2405Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd"
+submodules = ["Common/Mu", "Common/Mu_OEM_Sample", "Silicon/Silicium/OpensslPkg/Library/OpensslLib/openssl"]
+patches    = [
+    "Resources/MuPatches/AsmMacroLib.patch",
+    "Resources/MuPatches/Auth-Service.patch",
+    "Resources/MuPatches/Boot-Manager.patch",
+    "Resources/MuPatches/Timer.patch",
+    "Resources/MuPatches/Usb-Bus.patch",
+]
+packages = [
+    "{uefi}",
+    "{uefi}/Platforms/OPPO",
+    "{uefi}/Silicon/MediaTek",
+    "{uefi}/Silicon/Silicium",
+    "{tree}/package",
+    "{tree}/drivers/DarwinBoot",
+    "{edk2}",
+    "{uefi}/Common/Mu",
+    "{uefi}/Common/Mu_OEM_Sample",
+]
+
+[firmware.defines]
+DEVICE_MODEL = "OPD2405"
+
+# userdata window layout - REQUIRED from stock firmware GPT (4096B sectors)
+[userdata]
+# Stock GPT of LUN2 (SCSI LUN 2 = /dev/sdc, 4096B sectors), partition "userdata" (GPT entry #87):
+#   first_lba 0x398000 .. last_lba 0x3b84ff7 (verified on-device wpfix22 GPT dump).
+first_lba = 0x398000
+last_lba  = 0x3b84ff7
+lba_bytes = 4096
+windows = [
+    { name = "OS", component = "OS" },
+    { name = "SystemOS", component = "Cryptex1,SystemOS" },
+    { name = "App", component = "Cryptex1,AppOS" },
+]
+
+[payload]
+volume      = "OPD2405"
+size_mib    = 200
+loader      = "firmware"
+title       = "UniXNU"
+# Bring-up diagnostics: patch the payload kernel copy with the entry-probe
+# stage bars (blue = kernel entry with MMU off, magenta = just before MMU on)
+# and the panic screen so a hang/panic is visible on the panel.
+panic_screen = true
+kernel_args = ["-v", "serial=3", "vc-text=1", "exec-log=1", "debug=0x4", "smp=1", "armcpu-spi-ipi=1", "armcpu-self-ipi=1", "armcpu-diagnostics=1", "regulator_ignore_unused"]
+
+[payload.adt]
+chip_id                 = "6050"       # macOS 27.3 ADT chip id (UniXNU example override)
+unique_chip_id          = "required"
+root_match_volume_uuid  = "84581E99-85BE-4957-AC53-2947E887B3E4"   # macOS 27.3 profile [root] os_volume_uuid (the OS image window)
+owned_memory_size       = "0x200000000" # 8 GiB config window (2 MiB steps, max 16 GiB); window-auto picks high DRAM span
+owned_memory_excluded_ranges = 128       # enable AllocateSpan + excluded table so XNU adopts all usable pages in span
+psci_method             = "smc"
+
+[bootimg]
+# Device tree appended to the boot image, relative to the assembled build tree
+# (<out>/<device>/<os>/<config>/tree). The payload step compiles [device_tree]
+# to <out>/device-tree/hardware.dtb, i.e. tree/../device-tree/hardware.dtb, so
+# "unixnu release" pack does not depend on a hand-placed DTB. This is the
+# skeleton board DTS, not the measured OPD2405 FDT: replace it (and dts/) once
+# the board DTBO / live FDT is extracted. The firmware FDF uses its own copy at
+# uefi-opd2405/Resources/DTBs/opd2405.dtb (git-ignored).
+dtb = "../device-tree/hardware.dtb"
+
+[bootimg.image]
+base               = "0x40000000"
+kernel_offset      = "0x00008000"
+tags_offset        = "0x47C80000"     # VERIFY: LK DTB address
+pagesize           = 4096
+header_version     = 4
+embed_ramdisk_in_kernel = true
+ramdisk_compression = "uefi-chunks"
+
+[package]
+unixnu = "../UniXNU"
+
+[package.defconfig]
+"macos-27.3-26C5035r" = "opd2405_defconfig"
+
+[os_overrides."macos-27.3-26C5035r"]
+# macOS-specific overrides (IPSW, kernel prelink, data seed) - see technical-findings.md
+[os_overrides."macos-27.3-26C5035r".payload.runtime]
+# P0 kernel-boot round: runtime (Data seed + owner trust bundle + GPU addon) is off. The Data seed
+# script needs macOS /usr/bin/aea + hdiutil over the 10.8 GiB OS image, and the P0 kernel has no
+# owner-root/storage path compiled in, so the payload is kernel.macho + ADT only.
+# Flip enabled to true once the seed/trust bundle are produced on a macOS runner.
+enabled          = false
+tool             = "scripts/build-boot-runtime.py"
+target           = "macos27"
+build            = "26C5035r"
+data_gib         = 210
+gpu_addon        = false
+skip_setup       = true
+data_seed_tool   = "scripts/make-macos-data-seed.py"
+trust_components = ["StaticTrustCache", "Cryptex1,SystemTrustCache", "Cryptex1,AppTrustCache"]
+remove = ["payload.install", "payload.skip_setup_tool", "payload.runtime.appsync"]
+
+# Live-confirmed on device YOUR_DEVICE_SERIAL (2026-12-22):
+#   ro.build.display.id = OPD2405_16.0.5.1301(CN01)
+#   firmware package = OPD2405domestic_11_16.0.5.1301CN01_<timestamp>.zip (to download)
+#   RAM = 12 GB SKU (MemTotal 11944588 kB) -> needs 12GB start.s bootstrap page-table span
+#   touch = NT36532, panel = HUAXING (CSOT), fw = /odm/firmware/tp/24921/FW_NT36532_HUAXING.img
+#   PAC supported (paca pacg in /proc/cpuinfo)
+#   bootloader = LOCKED (adb root denied) -> partition images still REQUIRED
+[live_confirmed]
+display_id = "OPD2405_16.0.5.1301(CN01)"
+ram_sku_gb = 12
+ram_phys_base = "0x40000000"
+ram_phys_span = "0x300000000"   # 12 GiB contiguous; needs start.s bootstrap page-table span fix
+touch_ic = "NT36532"
+panel_vendor = "HUAXING (CSOT)"
+device = "OP6159L1"
+board = "k6897v1_64"

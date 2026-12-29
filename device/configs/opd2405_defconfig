@@ -1,0 +1,33 @@
+# OPPO Pad 3 defconfig - EXACT key names from tb365fc_defconfig.
+# Bootstrap P0: 8-core SMP + serial + software-rendered desktop.
+CONFIG_XNU_ARM_DT_PLATFORM=y
+CONFIG_XNU_ARMCPU=y
+CONFIG_XNU_NATIVE_ARCH_TIMER=y
+CONFIG_XNU_NATIVE_PAN=y
+# Source corecrypto provider (as sheng_macos_defconfig): prng_random.c compiles with
+# XNU_SOURCE_CORECRYPTO14 and starts the namespaced corecrypto archive itself, which also pulls
+# its FIPS objects (__TEXT,__fips_hmacs) into the native kernel; XnuPrelink's fileset emitter
+# requires that section to reseal com.apple.kernel. "prelinked" leaves it out and has no
+# source_corecrypto14_* provider in the native kernel.
+CONFIG_XNU_CRYPTO_BOOTSTRAP="source"
+CONFIG_XNU_ARMVIRT_PLATFORM=n
+# P0 link stubs: package/LinkStubs.c compiled by scripts/build-link-stubs.py. It resolves the
+# weak_import hooks of components not selected yet (sheng-platform-power, BootUiTraceProbe,
+# owner-root storage, prelinked corecrypto provider) with zero-valued definitions.
+CONFIG_XNU_EXTRA_LD_ARCHIVES="-Wl,-force_load,{tree}/build/link-stubs/libLinkStubs.a"
+# The macOS 27.3 prelink (XnuPrelink emit_prelink.py) replaces com.apple.kernel inside a kernel
+# collection: the native MH_EXECUTE must carry chained fixups and split-segment records
+# (MakeInc.def: -add_split_seg_info -kernel instead of ld-classic threaded starts).
+CONFIG_XNU_KERNEL_CHAINED_FIXUPS=y
+
+# 16 KiB CPU pages (hybrid with 4 KiB GPU SMMU) - arch profile default.
+# CONFIG_XNU_ARM64_16K_PAGES=y
+# CONFIG_XNU_NATIVE_CS_HASH_CACHE=n
+
+# P2: MTK UFSHCI driver (package/MtkUfs, archive build/sheng-ufs/libShengUfs.a, class NativeUfs).
+# The driver only touches the controller when a boot argument selects it (native-ufs-probe=1..3 /
+# native-ufs-root=1), so the default P0 boot image is unaffected.
+CONFIG_XNU_NATIVE_UFS=y
+
+# Stage 4/5 - keep disabled until implemented:
+# CONFIG_XNU_MALI_G615=y

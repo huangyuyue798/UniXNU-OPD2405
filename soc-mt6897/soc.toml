@@ -1,0 +1,27 @@
+# UniXNU SoC common layer - MediaTek MT6897
+# Exact key names from mt6835-common/main/soc.toml.
+# Source of truth: stock OPD2405 firmware / stock DTB. Never invent register values.
+
+schema_version = 2
+
+[soc]
+name             = "MT6897"
+description      = "MediaTek MT6897 (Dimensity 8350) shared profile for UniXNU arm64e"
+source_repository = "local: OPPO Pad 3 (OPD2405) stock firmware / stock DTB"
+source_revision  = "REQUIRED"   # commit/tag of the firmware source
+
+[components]
+include = []    # SoC layer adds no components by itself; board lists the full set
+
+# Family metadata (not consumed by UniXNU CLI; documentation only)
+[family]
+compat = ["mt6897", "mt6897z"]   # SoC confirmed MT6897 (Dimensity 8350); 8360/MT6899 excluded
+pac    = true
+gpu    = "Mali-G615"
+storage = "UFSHCI"
+
+[config]
+source = "configs/mt6897.config"
+
+[dts]
+source = "dts/mt6897.dtsi"

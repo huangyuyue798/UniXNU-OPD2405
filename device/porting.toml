@@ -1,0 +1,540 @@
+# UniXNU porting record - OPPO Pad 3 (OPD2405)
+#
+# Format 2 device record (schema_version = 1). Validated from a UniXNU checkout:
+#   python3 scripts/porting-record.py check --device <this repository>
+# and on every push by .github/workflows/porting-record.yml.
+#
+# The 13 required areas cover the six bootstrap components selected in
+# board.toml ([components] include). Values come from the live device
+# (YOUR_DEVICE_SERIAL), the OPD2405 boot FDT published with
+# shuilimeiyu/opd2405-mainline, and the same-SoC tb375fc / tb365fc references;
+# see docs/hardware-inventory.md, docs/boot-args.md and docs/diff-vs-tb375fc.md.
+
+schema_version = 1
+
+[device]
+name = "opd2405"
+soc = "MT6897"
+os_profile = "macos-27.3-26C5035r"
+summary = "OPPO Pad 3 (OPD2405 / OP6159L1 / k6897v1_64), MediaTek MT6897 (Dimensity 8350), 12 GiB RAM, 2800x2000 CSOT panel, NT36532 touch, UFS 4.0 on a mt8183-ufshci compatible controller, Mali-G615 MC6. Port of macOS 27.3 arm64e (XNU 12377.121.6) to UniXNU format 2 with eight-core SMP, a firmware console and a software-rendered desktop as the first milestone. board.toml still sets example = true; the UEFI platform lives in the sibling uefi-opd2405 repository and has not been compiled yet."
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+[[area]]
+id = "configuration"
+status = "implemented"
+components = ["SoftwareAES", "AppleKeyStoreState"]
+paths = ["board.toml", "feeds.toml", "configs/**", "local.toml.example", ".github/**", ".gitignore", "AGENTS.md", "README.md"]
+inputs = [
+  "SoC MT6897 (Dimensity 8350, NOT 8360/MT6899): ro.board.platform=mt6897, ro.soc.model=MT6897 on the live device.",
+  "Board identity: OPD2405 / OP6159L1 / k6897v1_64, Android 16 build OPD2405_16.0.5.1301(CN01), 12 GiB SKU (MemTotal 11944588 kB).",
+  "Target OS profile macos-27.3-26C5035r (XNU 12377.121.6, Darwin 25.5.0, arm64e, targets macosx); the profile comes from the UniXNU checkout, not from this repository.",
+  "SoC layer UniXNU-mt6897-common as a local feed (feeds.toml [[source]] name = mt6897, local = ../UniXNU-mt6897-common).",
+]
+configuration = [
+  "[board] name=opd2405, soc=MT6897, soc_source=mt6897, os_profile=macos-27.3-26C5035r, kit=opd2405, example=true.",
+  "[arch] page_size=16384: 16 KiB CPU pages with a 4 KiB GPU SMMU (hybrid).",
+  "[components] include = ArmDTPlatform, ArmCpu, SoftwareAES, AppleKeyStoreState, XnuPrelink, DarwinBoot (complete list; arrays replace inherited lists).",
+  "[kernel] defconfig=opd2405_defconfig; config_fragments = arch:configs/common.config, soc:configs/mt6897.config, os:configs/macos.config; patch_series = arch/soc/os/device patches/xnu/series.",
+  "[device_tree] source=device:dts/opd2405.dts, include_dirs=[soc:dts].",
+  "[firmware] config=opd2405, dsc=Platforms/OPPO/opd2405Pkg/opd2405.dsc, fd=Build/opd2405Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd, packages {uefi}, {uefi}/Platforms/OPPO, {uefi}/Silicon/MediaTek, {uefi}/Silicon/Silicium, {uefi}/Common/Mu, {uefi}/Common/Mu_OEM_Sample, {tree}/package, {tree}/drivers/DarwinBoot, {edk2}; five Mu_Basecore Plan A patches.",
+  "[os_overrides.macos-27.3-26C5035r] removes payload.install, payload.skip_setup_tool and payload.runtime.appsync, sets runtime target=macos27, build=26C5035r, data_gib=210.",
+]
+procedure = [
+  "From the UniXNU checkout: ./unixnu defconfig opd2405_defconfig -D ../unixnu-opd2405 --os macos-27.",
+  "From the UniXNU checkout: ./unixnu status --json -D ../unixnu-opd2405 > status.json.",
+  "Linux CI job validate in .github/workflows/package.yml repeats both commands and asserts configured=true and the six component IDs.",
+]
+findings = [
+  "The real CLI accepts the board: defconfig exits 0 and status --json reports configured=true, six components and 173 patches in order, including device patches 0010 and 0011.",
+  "Key names were checked against UniXNU/examples/device/board.toml and the tb365fc board.toml; the format is schema_version = 2.",
+  "example = true is kept on purpose: build, bootimg and release refuse to run until the measured OPD2405 inputs replace the remaining REQUIRED/VERIFY values.",
+  "Gap: the macOS [payload.runtime] table has no tool (scripts/build-boot-runtime.py) and no trust_components keys, which unixnu runtime.prepare reads on the first payload build; it also keeps gpu_addon = true although the GPU is a Mali-G615 with no Metal addon.",
+  "Gap: [package.defconfig] is absent, so release falls back to [kernel] defconfig = opd2405_defconfig for the macOS profile.",
+]
+completion = [
+  "status --json reports every selected component, the macOS profile overrides and the full patch order.",
+  "scripts/package.sh --dry-run resolves the release command for --os macos-27 with --unixnu and --uefi.",
+  "example is set to false only after every REQUIRED value in board.toml and dts/opd2405.dts has a measured source.",
+]
+limits = [
+  "board.toml still contains REQUIRED values: [userdata] first_lba/last_lba (stock GPT), [payload.adt] chip_id and root_match_volume_uuid.",
+  "The runtime keys above are missing, so the first macOS payload build stops before compiling a kernel.",
+]
+next_action = [
+  "Add tool, trust_components and the Mali GPU addon decision to [payload.runtime], then run scripts/package.sh --dry-run --os macos-27.",
+]
+evidence = [
+  { kind = "source", reference = "board.toml", result = "Format 2 board file: MT6897, macOS 27.3 profile, 16 KiB CPU page mode, six bootstrap components, uefi-opd2405 [firmware] paths." },
+  { kind = "source", reference = "configs/opd2405_defconfig", result = "Bootstrap defconfig: ArmDTPlatform, ArmCpu, native arch timer, native PAN, prelinked crypto; 16K pages and stage 4/5 switches still commented." },
+  { kind = "source", reference = "feeds.toml", result = "SoC source mt6897 resolved from the local UniXNU-mt6897-common layer." },
+]
+
+# ---------------------------------------------------------------------------
+# Firmware and boot
+# ---------------------------------------------------------------------------
+[[area]]
+id = "firmware"
+status = "planned"
+components = ["DarwinBoot"]
+paths = ["proprietary-files.txt", "scripts/extract-files.py", "firmware/**"]
+inputs = [
+  "UEFI platform checkout uefi-opd2405 (Mu-Silicium layout), a sibling of this repository; the device side only names it in board.toml [firmware]; scripts/package.sh passes --uefi ../uefi-opd2405.",
+  "OPD2405 boot FDT values: framebuffer 0xF93AF000 size 0x6C50000, UART0 0x11001000 (SPI 250), GICD 0x0C400000 / GICR 0x0C440000, watchdog 0x1C00A000, 12 GiB at 0x40000000.",
+  "LK handoff geometry from vendor_boot v4 (kernel_addr 0x40000000, ramdisk 0x66F00000, tags 0x47C80000, bootopt=64S3,32N2,64N2): same-family template values, still VERIFY(OPD2405).",
+]
+configuration = [
+  "board.toml [firmware]: config=opd2405, dsc=Platforms/OPPO/opd2405Pkg/opd2405.dsc, fd=Build/opd2405Pkg/{target}_CLANGPDB/FV/SILICIUM_UEFI.fd, defines DEVICE_MODEL=OPD2405.",
+  "uefi-opd2405/Platforms/OPPO/opd2405Pkg/opd2405.dsc: OUTPUT_DIRECTORY = Build/opd2405Pkg, FLASH_DEFINITION = opd2405Pkg/opd2405.fdf, [FD.SILICIUM_UEFI] 4 MiB at 0x40000000, !include MT6897Pkg/MT6897Pkg.dsc.inc.",
+  "uefi-opd2405/Resources/Configs/opd2405.toml: [uefi_fd] base=0x40000000 size=0x00400000; kernel_compression=gzip; append_dtb=false; mtk_header=false; header_version=4.",
+]
+procedure = [
+  "From the UniXNU checkout: ./unixnu build firmware --uefi ../uefi-opd2405 -D ../unixnu-opd2405 (needs the EDK II CLANGPDB toolchain and the Mu-Silicium submodules).",
+  "./unixnu bootimg --uefi ../uefi-opd2405 --dtb <compiled dtb> packs the FD as the gzip kernel of an Android boot v4 image.",
+  "Flashing is the owner's explicit action with Windows fastboot; use fastboot boot first, then fastboot flash boot.",
+]
+findings = [
+  "uefi-opd2405 is ported from tb365fc: Platforms/OPPO/opd2405Pkg (dsc, fdf, dec, DeviceBuild.py, MemoryMapLib, KeypadDeviceLib, BootRamdiskDxe, Opd2405BootMemoryDxe), Resources/Configs, DTBs, Scripts and seven MuPatches; Silicon/MediaTek/MT6897Pkg is ported from MT6835Pkg.",
+  "Nothing in uefi-opd2405 has been compiled (no EDK II toolchain in the authoring environment); only syntax, TOML parsing and memory-map arithmetic were checked.",
+  "Resources/DTBs/opd2405.dtb is git-ignored and must be supplied from the measured OPD2405 board FDT before the FDF resolves; the reference skeleton compiles as a build-only fallback.",
+  "The five Plan A Mu_Basecore patches are named in board.toml [firmware] patches; OPD2405.patch is the combined patch used by the standalone build_uefi.py and Camellia-Essential.patch belongs to the Plan B route only.",
+  "The LK-reserved regions and the exact initrd address are the last FW-NEEDED values: they need the embedded DTB from the stock boot.img; tb365fc/tb375fc values are the starting point.",
+]
+completion = [
+  "unixnu build firmware produces a 4 MiB FD at the declared path, and the FD contains UniXNU, UniXNUDxe, UniXNURamDiskDxe, DarwinBoot, DiskIoDxe and Fat.",
+  "The boot image enters the UniXNU menu, lists the xnu entry and DarwinBoot logs the handoff with a nonzero ramdisk_bytes.",
+  "The serial log shows UNIXNU: lines on UART0 0x11001000 or on the LK framebuffer console.",
+]
+limits = [
+  "Not built and not booted. Every VERIFY(OPD2405) assumption in opd2405.dsc, MemoryMapLib.c, Opd2405BootMemoryDxe.c and the device config is still a template value.",
+  "proprietary-files.txt has no hashes yet and scripts/extract-files.py does not exist; CI runs package.sh with --skip-extract.",
+]
+next_action = [
+  "Compile uefi-opd2405 in a Linux/WSL2 EDK II environment, then read the stock vendor_boot v4 header and /proc/iomem on the unlocked device to replace the VERIFY values.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# CPU and interrupts
+# ---------------------------------------------------------------------------
+[[area]]
+id = "cpu"
+status = "planned"
+components = ["ArmDTPlatform", "ArmCpu"]
+paths = ["dts/**", "package/*Cpu*", "scripts/*cpu*"]
+inputs = [
+  "CPU topology from the OPD2405 boot FDT: 4x Cortex-A510 (affinity 0x000-0x300) and 4x Cortex-A715 (0x400-0x700), two clusters, PSCI method smc.",
+  "GICv3: distributor 0x0C400000 (0x40000) and redistributor 0x0C440000 (0x200000); the vendor FDT uses 4-cell interrupt specifiers.",
+  "Architected timer at 13 MHz; PAC (paca pacg) present in /proc/cpuinfo on the live device.",
+  "GICD_TYPER = 0x79051e measured on the same-SoC tb375fc reference (max SPI 991), so display IRQs 386-466 can be attached.",
+]
+configuration = [
+  "dts/opd2405.dts includes soc:dts (UniXNU-mt6897-common/dts/mt6897.dtsi), whose GIC node uses 0x0c400000 / 0x0c440000 with 3-cell specifiers normalised for the ADT generator.",
+  "configs/opd2405_defconfig: CONFIG_XNU_ARM_DT_PLATFORM=y, CONFIG_XNU_ARMCPU=y, CONFIG_XNU_NATIVE_ARCH_TIMER=y, CONFIG_XNU_NATIVE_PAN=y.",
+]
+procedure = [
+  "Read /proc/cpuinfo and the DT cpu nodes on the device to confirm MPIDR affinities before the first SMP boot.",
+  "Compare the GIC base with tb375fc if the kernel stalls at timer calibration.",
+]
+findings = [
+  "The mainline OPD2405 DTS notes that the vendor FDT places the GIC at 0x0c400000 / 0x0c440000 while the MediaTek family default is 0x0c000000 (occupied here by a mediatek,gic500 node); the fallback 0x0c000000 / 0x0c040000 is a one-variable A/B test if calibration fails.",
+  "tb375fc ArmCpu.cpp reads the GIC bases from the live DT instead of hardcoding them, so its runtime base cannot be read from the reference repository.",
+  "start.s needs the 0xFFFF MPIDR mask because the core ID sits in Aff1:Aff0 (0x000-0x700), which device patch 0010 provides.",
+]
+completion = [
+  "All eight cores reach the XNU entry checkpoint, the timer ticks and IPIs are delivered on every core.",
+  "An attached SPI (for example DSI0 FRAME_DONE) is observed on the boot core.",
+]
+limits = [
+  "No kernel has been built or booted; the cpu nodes in dts/opd2405.dts are a skeleton, not the measured board FDT.",
+  "The GIC base is a vendor-FDT value that still needs a hardware boot to confirm.",
+]
+next_action = [
+  "After the first firmware boot, confirm GICD/GICR and the timer with the firmware log, then enable the eight cores.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Memory and DMA
+# ---------------------------------------------------------------------------
+[[area]]
+id = "memory"
+status = "implemented"
+components = []
+paths = ["patches/xnu/0010-opd2405-ram12g-start-s.patch", "patches/xnu/0011-opd2405-kmem-io-128m.patch", "dts/reserved*", "package/*Memory*", "package/*Smmu*"]
+inputs = [
+  "12 GiB SKU: DRAM 0x40000000..0x340000000 (span 0x300000000), confirmed by MemTotal 11944588 kB on the live device.",
+  "Reserved regions from the same-SoC references: TEE at 0x70000000, BL31 at 0x48800000 (2 MiB), CONNSYS EMI at 0x8CC00000, GPUEB shared memory; per-board values still need the OPD2405 /proc/iomem.",
+  "GPU SMMU uses 4 KiB pages while the CPU runs 16 KiB pages (hybrid page tables).",
+]
+configuration = [
+  "[arch] page_size = 16384; CONFIG_XNU_ARM64_16K_PAGES stays at the arch profile default.",
+  "patches/xnu/series: device series with 0010-opd2405-ram12g-start-s.patch and 0011-opd2405-kmem-io-128m.patch after the arch, soc and os series.",
+  "board.toml [live_confirmed] ram_phys_base=0x40000000, ram_phys_span=0x300000000.",
+]
+procedure = [
+  "./unixnu status --json -D ../unixnu-opd2405 and check that both device patches appear at the end of patch_order.",
+  "After a first boot, compare the kernel memory map with /proc/iomem from Android.",
+]
+findings = [
+  "Patch 0010 masks the MPIDR core ID with 0xFFFF and clamps the temporary bootstrap_pagetables mapping to 0x1C000000 (448 MiB), below the TEE at 0x70000000, so the 12 GiB HeadSize fits the bootstrap tables.",
+  "Patch 0011 shrinks kmem_io from 1 GiB to 128 MiB to reclaim 896 MiB of kernel VA for kmem_data_shared_range.",
+  "Both patches are ported from the tb375fc 8 GiB work and are parsed into the 173-entry patch order by the real CLI; they have not been applied to a built kernel.",
+]
+completion = [
+  "XNU boots on the 12 GiB SKU without stalling in bootstrap page-table setup, and the kernel reports the full DRAM span.",
+  "Reserved regions from the firmware memory map do not overlap the kernel, ramdisk or framebuffer.",
+]
+limits = [
+  "If the 12 GiB HeadSize exceeds 448 MiB, the clamp in 0010 must be raised while staying below 0x70000000.",
+  "The LK reserved regions and the exact initrd address are unmeasured, so the firmware memory map still uses template values.",
+  "No SMMU or DMA driver exists yet; the Mali-G615 and UFS SMMU contexts are future work.",
+]
+next_action = [
+  "Read /proc/iomem on the unlocked device and the embedded DTB from the stock boot.img to replace the reserved-region assumptions.",
+]
+evidence = [
+  { kind = "source", reference = "patches/xnu/0010-opd2405-ram12g-start-s.patch", result = "start.s: MPIDR mask 0xFFFF for core IDs 0x000-0x700 and bootstrap page-table clamp to 0x1C000000 for the 12 GiB SKU." },
+  { kind = "source", reference = "patches/xnu/0011-opd2405-kmem-io-128m.patch", result = "vm_kern.c: kmem_io 128 MiB instead of 1 GiB, recovering 896 MiB of kernel VA." },
+  { kind = "source", reference = "patches/xnu/series", result = "Device patch series lists 0010 and 0011 after the arch, soc and os series." },
+]
+
+# ---------------------------------------------------------------------------
+# Storage and root
+# ---------------------------------------------------------------------------
+[[area]]
+id = "storage"
+status = "planned"
+components = []
+paths = ["drivers/MtkUfs/**", "package/*Ufs*", "scripts/*storage*", "scripts/*userdata*"]
+inputs = [
+  "UFS 4.0 (256/512 GB SKUs; 128 GB is UFS 3.1), 2 lanes, host controller 0x112B0000 with a 0x3000 register window and IRQ SPI 168.",
+  "Controller compatible is mediatek,mt8183-ufshci (vendor FDT), which the mainline Linux driver supports directly; UFS PHY at 0x112A0000.",
+  "Vendor DTB gives the controller vcc-supply = mt6363_vemc; without regulator_ignore_unused the mainline kernel loses the disk after about 34 s.",
+  "OPD2405 invariants from the mainline port: UFS IP_VER 0x2240 = 0x10440000; disable MCQ (SDB) and disable Hibern8 / link power switching; HCE is closed at handoff; LUN2 misc is at absolute LBA 8 with 4 KiB blocks.",
+  "boot partitions /dev/sdc40 (A) and /dev/sdc73 (B); stock boot.img size 32829440 bytes.",
+]
+configuration = [
+  "No storage component is selected in board.toml [components]; there is no MTK UFS driver in the XNU tree yet (upstream only has Qualcomm ShengUfs).",
+  "Planned boot argument: regulator_ignore_unused; planned device: drivers/MtkUfs design note (specification only).",
+]
+procedure = [
+  "Read the UFS host registers and the GPT from the unlocked device before writing a driver.",
+  "Keep the vendor PMIC rail enabled from firmware until the XNU driver owns the PHY and clocks.",
+]
+findings = [
+  "The UFS compatible was corrected from a guessed mt6897-ufshci with a 0x10000 window to mediatek,mt8183-ufshci with a 0x3000 window, IRQ SPI 168 (INTID 200) and PHY at 0x112A0000 (0x10000).",
+  "The controller matches the mainline ufs-mediatek driver, so the XNU driver reuses the UFSHCI core structure of ShengUfs and adds MTK glue instead of a private controller driver; MT6897 does not take the DDR_EN branch.",
+  "The 34 s disk loss is a regulator_init_complete() side effect on the unused vcc-supply, fixed by regulator_ignore_unused and a correct vcc-supply node.",
+  "Disabling MCQ and Hibern8 / link power switching are OPD2405-specific requirements found on the mainline port; both were missing from the earlier driver note.",
+  "drivers/MtkUfs is a design note only; no XNU storage driver, SMMU mapping or userdata window exists.",
+]
+completion = [
+  "The XNU driver binds the mt8183-ufshci compatible controller, reads capacity, GPT and known blocks, and survives more than 60 s of idle without losing the disk.",
+  "The userdata windows OS, SystemOS and App stay inside the measured userdata partition.",
+]
+limits = [
+  "board.toml [userdata] first_lba and last_lba are still REQUIRED; there is no driver code.",
+]
+next_action = [
+  "Unlock the bootloader, dump the GPT to fill [userdata], then implement the UFSHCI driver against the 0x112B0000 register window.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Display
+# ---------------------------------------------------------------------------
+[[area]]
+id = "display"
+status = "planned"
+components = []
+paths = ["drivers/Display/**", "package/*Display*", "package/*Framebuffer*", "package/*Backlight*", "scripts/*display*"]
+inputs = [
+  "Panel: 11.61 inch LTPS LCD 2800x2000, TCL CSOT (HUAXING), 120 Hz preferred and 144 Hz, dual DSI 4 lanes, RGB888 24 bpp, DSC 1.2 8 bpp required (1400x2000 per link, slice 700x20, chunk 700, dsc_cfg 0x22, ver 0x12, dual_dsc_enable=1).",
+  "Panel compatible oplus24921_nt36532w_2800_2000_dual_dsi_vdo_144hz_csot; 120 Hz clock 807045 kHz with H 2800/2970/2998/3024 (hskew=1) and V 2000/2026/2028/2224; 60 Hz shares the clock with V 4448; 144 Hz clock 931104 kHz, VTotal not yet rechecked and DVFSRC vcore must be raised, so mainline never lit it stably.",
+  "Link rate: official 1108 Mbps/lane, mainline overrides to 900 Mbps/lane; uncompressed 2421 (120 Hz) or 2793 (144 Hz) Mbps/lane over-currents the DSI PHY and powers the panel down after about 48 s.",
+  "Framebuffer 0xF93AF000 size 0x6C50000, visible 2800x2000, scan line 2816 pixels, stride 11264 bytes, 32 bpp (LK pre-initialises the panel and scanout); the OPD2405 LK DTB has no framebuffer / simple-framebuffer node, so GOP handoff must fall back to these hardcoded values.",
+  "Backlight: dual KTZ8866 at i2c6 0x11280000@0x11 (master) and i2c11 0x11B73000@0x11 (slave), final register value 0x53; PWM block disp_pwm0 at 0x1100E000.",
+  "Display register blocks: dispsys 0x14000000/0x14200000, DSI0 0x1400D000, DSI1 0x1420D000; tb375fc measured DSI FRAME_DONE INTIDs 400 and 444.",
+]
+configuration = [
+  "dts/opd2405.dts carries the panel node with the 120 Hz preferred, 60 Hz and 144 Hz timing sets from the OPD2405 panel driver.",
+  "Boot arguments reserved for this stage: disp-hz, fb_hz, tbvsync_us, ca-triple-buffer=1, ca-free-wakeup=1 (docs/boot-args.md).",
+]
+procedure = [
+  "Keep the legacy LK framebuffer for P0; bring up the DRM-style display driver only after the firmware console works.",
+  "Attach DSI FRAME_DONE through ArmCpu armcpu_spi_attach once SMP and the GIC are confirmed.",
+]
+findings = [
+  "The earlier 880 MHz estimate was replaced by the vendor panel driver clocks: 807045 kHz at 120 Hz and 931104 kHz at 144 Hz; both exceed the EDID 1.4 DTD limit of 655.35 MHz, so DisplayID or an internal timing table is required.",
+  "The framebuffer base 0xF93AF000 (stride 11264) differs from tb375fc 0xFC16F000 (stride 11776) although both are 2800x2000-class panels; hardcoding the tb375fc base would corrupt memory.",
+  "The backlight is a dual KTZ8866, not the previously guessed RT4831A or aw882xx (aw882xx is the speaker amplifier).",
+  "DSC 8 bpp is mandatory: running the link uncompressed over-currents both DSI PHYs. XNU only publishes the timing to IOAV and must not program DSI or DSC registers at this stage.",
+  "GopFramebuffer/NativeLegacyDisplay.cpp reads width, height, stride and depth from PE_current_console, so it needs no code change once the UEFI GOP reports 0xF93AF000 / 11264 / 2800x2000 / 32 bpp.",
+]
+completion = [
+  "A known frame appears with correct geometry and colours on the 2800x2000 panel, then presentation and backlight control work from userland.",
+]
+limits = [
+  "No display driver code is built into XNU; the drivers/Display note and the read-only Opd2405DispProbe.cpp probe are not compiled or run on hardware.",
+  "The CSOT panel is not the tb375fc Tianma panel, so tb375fc panel code cannot be reused unchanged; the 144 Hz mode and touch report resolution remain VERIFY.",
+]
+next_action = [
+  "Add a GopFramebuffer-based software path first, then port the legacy display driver with the CSOT timing set and validate the read-only probe drivers/Display/Opd2405DispProbe.cpp (disp=1) on the device.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Input
+# ---------------------------------------------------------------------------
+[[area]]
+id = "input"
+status = "planned"
+components = []
+paths = ["drivers/TouchNT36532/**", "package/*Touch*", "package/*Hid*", "scripts/*touch*"]
+inputs = [
+  "Touch controller Novatek NT36532W (no-flash variant, PID 0xFBDE), compatible novatek,nf_nt36532, firmware /odm/firmware/tp/24921/FW_NT36532_HUAXING.img on the live device (FwUp 80-byte header + 249,984-byte payload); the host downloads the firmware on every power-up and must call nvt_stop_crc_reboot().",
+  "SPI2 at 0x11012000 (size 0x100, GIC SPI 244 -> INTID 276), GPIO11-14 SPI, GPIO9 interrupt, GPIO60 reset, SPI clock 1 MHz to start (the mainline OPD2405 port clamps it to 1 MHz for stability).",
+  "Panel is the HUAXING (CSOT) variant; tb375fc uses the same NT36532 IC on a Tianma panel, and its 18400x29440 (0.1 px) report resolution is a tb375fc value that does not match OPD2405.",
+]
+configuration = [
+  "No input component is selected in board.toml [components].",
+  "Planned: reuse the ShengNovatekTouch HID protocol and replace the Qualcomm Geni SPI backend with an MTK SPI2 backend.",
+]
+procedure = [
+  "Read the touch GPIOs from the vendor DTB once extracted, then bring up the SPI2 backend at 1 MHz.",
+]
+findings = [
+  "The touch IC is confirmed twice: deviceinfohw 120779 and the on-device HUAXING firmware file.",
+  "The SPI clock must be 1 MHz on OPD2405 and the compatible must include novatek,nf_nt36532; the earlier note that tb375fc uses 9.6 MHz is not recorded in the tb375fc reference repository and must not be copied.",
+  "NT36532W is a no-flash part: without the per-boot firmware download and nvt_stop_crc_reboot() it enters a CRC reboot loop.",
+  "The driver note (drivers/TouchNT36532) is a specification only: the MTK SPI2 backend replaces QcomGeniSpi and the ShengNovatekTouch protocol layer is reused.",
+  "GPIO assignment comes from the vendor FDT / mainline driver; IRQ polarity and the report resolution still need an on-device probe.",
+]
+completion = [
+  "Touches map to the 2800x2000 display, simultaneous contacts keep stable IDs, and release events arrive.",
+]
+limits = [
+  "No MTK SPI backend or touch driver code exists; the drivers/TouchNT36532 note is design-only and the report resolution and IRQ polarity are VERIFY.",
+]
+next_action = [
+  "Run the touch=1..4 read-only probes on the device to confirm the GPIOs, IRQ polarity and report resolution, then implement the SPI2 backend in stage P4.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# GPU
+# ---------------------------------------------------------------------------
+[[area]]
+id = "gpu"
+status = "planned"
+components = []
+paths = ["drivers/MaliG615/**", "package/*Gpu*", "package/*Mali*", "scripts/*gpu*"]
+inputs = [
+  "Arm Mali-G615 MC6 (Valhall CSF), GPU 0x13000000 (0x480000), JOB/MMU/GPU = GIC SPI 586/585/584 -> INTID 618/617/616, firmware mali_csffw.bin 290,816 B (CSF v2.5.0, 8x8).",
+  "GPUEB 0x13C00000 (0x30000), mbox0 0x13C2FD80 (SPI 588 -> INTID 620).",
+  "Mainline panthor findings on the OPD2405: GPR13 magic 0x02812969 (CMD_COMMIT=8, 32-byte struct, 8-word mbox), dual-buck=<0> is required before the GPU comes up (only TARGET_GPU(1); TARGET_STACK(2) is rejected by firmware), COHERENCY_ENABLE=31, AS_MEMATTR=0x4c4c4c4c8c4c8f4c, queue region in 0x04000000-0x08000000.",
+  "tb375fc verified the first CSF stage on a 5-core Mali-G615 (GPU_ID 0xb8a31030) and is the closest reference; OPD2405 is the 6-core MC6.",
+]
+configuration = [
+  "No GPU component is selected; Metal addon is not applicable to a Mali GPU.",
+  "Planned boot arguments: mtkgpu=1 for GPUEB power-up and CSF firmware load, mtkgpu_uc=1 for the Panthor UAPI (docs/boot-args.md).",
+]
+procedure = [
+  "Stage P5 work: power up GPUEB, load the CSF firmware, then implement the job submission path.",
+]
+findings = [
+  "There is no upstream XNU component for Mali; tb375fc G615 CSF work is the only same-family reference and must be decoupled from its board code.",
+  "dual-buck=<0> and the GPR13 magic are the two OPD2405-specific facts from the mainline panthor port.",
+]
+completion = [
+  "A test queue completes, the GPU interrupts are delivered, and a known frame is rendered.",
+]
+limits = [
+  "Long-pole item with no driver code; the GPU SMMU (4 KiB pages) is also unimplemented.",
+]
+next_action = [
+  "Follow the seven-step enable sequence in drivers/MaliG615/README.md: read the GPU_ID and GPR13 through a GPUEB probe, then prototype GPUEB power-up in firmware.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Network
+# ---------------------------------------------------------------------------
+[[area]]
+id = "network"
+status = "planned"
+components = []
+paths = ["drivers/*Wifi*", "drivers/*Bt*", "package/*Wifi*", "package/*Bluetooth*"]
+inputs = [
+  "CONSYS_MT6897 (Wi-Fi 6 2x2 160 MHz, Bluetooth 5.4); Wi-Fi firmware lives in the connsys_wifi partition rather than /vendor/firmware.",
+  "CONNSYS EMI reserved memory at 0x8CC00000 (connsys 0xC00000 + gps 0x100000) and shared DMA pool 0x8D900000 (0x1400000); values from the tb375fc LK log and reused by the mainline OPD2405 port.",
+]
+configuration = [
+  "No network component is selected in board.toml [components]; no device-tree nodes for consys exist in the board DTS yet.",
+]
+procedure = [
+  "Stage P5 work: reserve the CONNSYS EMI region, load the connsys firmware, then implement the Wi-Fi and Bluetooth interfaces.",
+]
+findings = [
+  "The CONNSYS firmware is not under /vendor/firmware on OPD2405, so a vendor-firmware extraction list must read the connsys partitions.",
+  "The reserved-memory base must equal the range LK reserves for the vendor kernel; a wrong base causes silent firmware failures.",
+]
+completion = [
+  "Scanning, association, address configuration and sustained traffic pass; Bluetooth pairs and transfers.",
+]
+limits = [
+  "No component, driver or firmware staging exists yet.",
+]
+next_action = [
+  "Collect the connsys_wifi partition contents and the consys DT node from the measured DTB.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Audio
+# ---------------------------------------------------------------------------
+[[area]]
+id = "audio"
+status = "planned"
+components = []
+paths = ["package/*Audio*", "package/*Adsp*", "hal/**"]
+inputs = [
+  "Codec mt6897mt6368 with three aw882xx_smartpa amplifiers for four speakers; Type-C audio switch fsa4480; audio DSP partition present in the GPT.",
+]
+configuration = [
+  "No audio component is selected in board.toml [components]; NativeIOA2Audio is not part of the bootstrap set.",
+]
+procedure = [
+  "Stage P5 work: ADSP firmware, codec routes and the amplifier controls.",
+]
+findings = [
+  "The aw882xx devices seen in the power and audio listings are speaker amplifiers, not backlight controllers.",
+]
+completion = [
+  "Each declared route carries the selected format through playback and capture and handles start and stop cleanly.",
+]
+limits = [
+  "No driver, firmware or routing data exists yet.",
+]
+next_action = [
+  "Extract the ADSP firmware and the asound card layout from the device dump.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Power
+# ---------------------------------------------------------------------------
+[[area]]
+id = "power"
+status = "planned"
+components = []
+paths = ["package/*Power*", "package/*Battery*", "package/*Pmic*", "scripts/*power*"]
+inputs = [
+  "PMIC MT6375 (i2c@34) and MT6685; charger SC8547A; fuel gauge ps5170; battery 9230 mAh rated / 9520 mAh typical at 3.91 V, 67 W SuperVOOC.",
+  "LK leaves the legacy watchdog running at 0x1C00A000: WDT_MODE.EN is set and a KEY write 0x22000000 is needed or the board hard-resets after about 31 s.",
+  "UFS vcc-supply is mt6363_vemc; regulator_ignore_unused keeps it enabled from the boot arguments.",
+]
+configuration = [
+  "No power component is selected in board.toml [components].",
+  "Planned firmware early action: clear WDT_MODE.EN and write the key 0x22000000 before the watchdog window expires; planned boot argument regulator_ignore_unused.",
+]
+procedure = [
+  "Verify the watchdog handoff in the firmware serial log before the first kernel boot.",
+  "Verify PMIC rails with the measured DTB before implementing charging or suspend.",
+]
+findings = [
+  "The 31 s reset observed on the mainline OPD2405 port comes from the LK-inherited watchdog, not from XNU; both firmware and early kernel must service or disable it.",
+  "The charging pair is MT6375 / MT6685 with an SC8547A charger; the earlier single PMIC assumption was incomplete.",
+]
+completion = [
+  "The board stays up past the 31 s watchdog window, battery readings match Android, and each claimed sleep and resume transition restores its peripherals.",
+]
+limits = [
+  "No power driver exists; PMIC register offsets in uefi-opd2405 still carry VERIFY(OPD2405) markers.",
+]
+next_action = [
+  "Confirm the watchdog clear in the firmware build and log, then implement battery and charger reporting.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Image assembly
+# ---------------------------------------------------------------------------
+[[area]]
+id = "packaging"
+status = "planned"
+components = ["XnuPrelink"]
+paths = ["scripts/package.sh", "patches/**", "package/**", "unixnu.lock", "firmware/**"]
+inputs = [
+  "scripts/package.sh copied byte-identical from UniXNU templates/package.sh; it calls unixnu release (deps, preflight, patches, build, pack, verify).",
+  "UniXNU core source pins: unixnu.lock lists the five bootstrap components; feeds.toml pins the mt6897 SoC layer as a local path.",
+  "Apple inputs come from the macOS 27.3 IPSW listed in the UniXNU os profile; Data seed tool scripts/make-macos-data-seed.py; payload volume OPD2405, 200 MiB, uefi-chunks ramdisk.",
+  "Boot image: header v4, base 0x40000000, kernel_offset 0x8000, tags_offset 0x47C80000, 4096-byte pages, ramdisk embedded in the kernel.",
+]
+configuration = [
+  "[package] unixnu = ../UniXNU; [payload] volume=OPD2405, size_mib=200, kernel_args = -v, serial=3, vc-text=1, exec-log=1.",
+  "[bootimg] dtb = ../device-tree/hardware.dtb (compiled from [device_tree] by the payload step); [bootimg.image] header_version=4, embed_ramdisk_in_kernel=true, ramdisk_compression=uefi-chunks.",
+  "[os_overrides.macos-27.3-26C5035r.payload.runtime] target=macos27, build=26C5035r, data_gib=210, boot_shims=true, gpu_addon=true.",
+]
+procedure = [
+  "From this repository: bash scripts/package.sh --dry-run --os macos-27 --unixnu ../UniXNU --uefi ../uefi-opd2405 --skip-extract.",
+  "CI: .github/workflows/package.yml validates on Linux, then runs scripts/package.sh on macos-26 with Xcode 26.6 and uploads boot.img, payload.img, kernel.macho and package.manifest.json with one-day retention.",
+]
+findings = [
+  "scripts/package.sh --dry-run resolves the device, the UniXNU root, the OS profile macos-27.3-26C5035r, the 16k page size and the release command without building.",
+  "The first release is blocked by example = true and by the missing [payload.runtime] tool and trust_components keys recorded under configuration.",
+  "The CI workflow checks out uefi-opd2405 and UniXNU-mt6897-common as sibling directories because the board resolves both through relative paths.",
+]
+completion = [
+  "scripts/package.sh completes deps, preflight, patches, build, pack and verify for --os macos-27 and writes boot/boot.img, payload/payload.img, kernel/kernel.macho and package.manifest.json.",
+  "verify passes: every output matches the manifest and boot.img fits the boot partition.",
+]
+limits = [
+  "No release has run: the macOS runtime keys and the measured DTB are missing, and scripts/extract-files.py and proprietary-files.txt hashes are not configured.",
+  "The build requires Xcode 26.6 on macOS; the authoring host is Windows.",
+]
+next_action = [
+  "Fix the runtime keys, then run the package workflow on a private fork and check package.manifest.json.",
+]
+evidence = []
+
+# ---------------------------------------------------------------------------
+# Diagnostics
+# ---------------------------------------------------------------------------
+[[area]]
+id = "diagnostics"
+status = "implemented"
+components = []
+paths = ["scripts/collect-*", "scripts/check-*", "scripts/package.sh", "docs/**", "reports/**"]
+inputs = [
+  "Live device YOUR_DEVICE_SERIAL reached over adb; platform-tools in tools/platform-tools; bootloader unlock state must be checked with fastboot getvar unlock_ability.",
+  "Read-only collectors scripts/collect-opd2405.ps1/.sh and coverage checker scripts/check-collected.ps1/.sh; output collected/OPD2405_live/ is git-ignored.",
+]
+configuration = [
+  "Collectors write only under collected/; flashing is never automated.",
+  "docs/boot-args.md lists the DarwinBoot command line and the OPD2405 boot arguments; docs/hardware-inventory.md tracks measured versus REQUIRED values.",
+]
+procedure = [
+  "On Windows: run scripts/collect-opd2405.ps1 with the device connected, then scripts/check-collected.ps1 -KitDir collected/OPD2405_live.",
+  "Linux CI job validate runs the TOML parse, the porting record check and the real unixnu defconfig and status --json commands.",
+]
+findings = [
+  "The live collection confirms the SoC, the 12 GiB SKU, the NT36532 + HUAXING panel, PAC and the partition layout; /proc/iomem and partition images need an unlocked bootloader.",
+  "The device record check passes against board.toml with the 13 required areas and the six selected components.",
+]
+completion = [
+  "Each claimed milestone has a reproducible command, a matching source revision and an accessible result; the serial log path is documented.",
+]
+limits = [
+  "The serial console is not yet confirmed on the device; firmware logs are expected on UART0 0x11001000 or the LK framebuffer.",
+  "No boot has been attempted, so there are no host or device evidence entries with a commit revision yet.",
+]
+next_action = [
+  "After the first private CI run, record host evidence (command, revision, result) for the packaging and configuration areas.",
+]
+evidence = [
+  { kind = "source", reference = "scripts/collect-opd2405.sh", result = "Read-only collector for the OPD2405 hardware inventory." },
+  { kind = "source", reference = "scripts/check-collected.sh", result = "Coverage check for a collection kit; exits non-zero when a REQUIRED item is missing." },
+]

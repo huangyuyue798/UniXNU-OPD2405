@@ -1,0 +1,36 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -11653,8 +11653,12 @@
+ 			native_bindfs_boot_mount = 0;
+ 		}
+ 	}
+-	printf("OPD_GUI_PREP plist_rc=%d sh_rc=%d lib_bind_rc=%d ukr=%x scratch=%llx dummy=%u\n",
+-	    e1, e2, me, (unsigned int)ukr, (unsigned long long)scratch, (unsigned int)libbind_dummy);
++	int sys_me = -1;
++	if (ukr == KERN_SUCCESS && scratch != 0) {
++		sys_me = opd_desktop_bindfs_mount(p, scratch, "/private/opd_sys_inst", "/System", MNT_UNION);
++	}
++	printf("OPD_GUI_PREP plist_rc=%d sh_rc=%d lib_bind_rc=%d ukr=%x scratch=%llx dummy=%u sys_bind_rc=%d\n",
++	    e1, e2, me, (unsigned int)ukr, (unsigned long long)scratch, (unsigned int)libbind_dummy, sys_me);
+ }
+ 
+ static int opd_desktop_bridge_exec_ram(proc_t p, user_addr_t scratch, user_addr_t envp)
+@@ -11711,7 +11715,8 @@
+ 		"/bin/mkdir -p /private/var/db/dslocal/nodes/Default/users /private/var/db/dslocal/nodes/Default/groups /private/var/db/dslocal/nodes/Default/aliases /private/var/db/dslocal/nodes/Default/computers /private/var/db/dslocal/nodes/Default/networks 2>&1; "
+ 		"/bin/ls -ld /var/db/dslocal /var/db/dslocal/nodes /var/db/dslocal/nodes/Default /private/var/db/dslocal/nodes/Default/groups/admin.plist /private/var/db/dslocal/nodes/Default/users/root.plist 2>&1; "
+ 		"echo OPD_DSLOCAL_COUNTS groups=$(/bin/ls /private/var/db/dslocal/nodes/Default/groups 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ') users=$(/bin/ls /private/var/db/dslocal/nodes/Default/users 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' '); "
+-		"echo OPD_DSLOCAL_DONE; fi; ";
++		"echo OPD_DSLOCAL_DONE; fi; "
++		"/bin/mkdir -p /private/etc /private/opd_sys_inst/Installation 2>/dev/null; /usr/bin/touch /private/etc/rc.cdrom 2>&1; echo OPD_INST_SEED_RC=$?; ";
+ 	const char *p2_md0 =
+ 		" 2>&1; echo OPD_DP_NEWFS_MD0=$?; "
+ 		"/sbin/mount_apfs /dev/md0 /private 2>&1; "
+@@ -11723,7 +11728,7 @@
+ 	const char *tend = opd_find_sub(tpos, "; while true");
+ 	size_t tl = tend ? (size_t)(tend - tpos) : strlen(tpos);
+ 	const char *gopKick = "echo OPD_GOP_START_GO; /bin/sleep 5; ";
+-	const char *guiPrep = "if [ \"$MNT_OK\" = \"1\" ]; then /bin/mkdir -p /private/opd_Library/LaunchDaemons /private/opd_Library/Preferences/Logging /private/var/db/ManagedConfigurationFiles/BackgroundTaskServices/LaunchDaemons /private/opd_bindtest 2>&1; /usr/bin/caffeinate -dimsu -t 180 >/dev/null 2>&1 & echo OPD_GUI_PREP_GO_; /bin/sleep 2; fi; ";
++	const char *guiPrep = "if [ \"$MNT_OK\" = \"1\" ]; then /bin/mkdir -p /private/opd_Library/LaunchDaemons /private/opd_Library/Preferences/Logging /private/var/db/ManagedConfigurationFiles/BackgroundTaskServices/LaunchDaemons /private/opd_bindtest 2>&1; /usr/bin/caffeinate -dimsu -t 180 >/dev/null 2>&1 & echo OPD_GUI_PREP_GO_; /bin/sleep 2; /bin/ls -ld /etc/rc.cdrom /System/Installation /System/Library/Templates 2>&1; echo OPD_INST_VERIFY_DONE; fi; ";
+ 	const char *snapLoop =
+ 		"( echo OPD_SUB_START;\n"
+ 		"/usr/bin/log stream --info --style compact --predicate 'process == \"WindowServer\" OR process == \"loginwindow\" OR process == \"runningboardd\"' > /private/opd_ulog.txt 2>&1 &\n"

@@ -1,0 +1,16 @@
+diff --git a/bsd/kern/bsd_init.c b/bsd/kern/bsd_init.c
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -823,6 +823,12 @@
+ #endif
+ #endif
+ 
++	/* OPD Mali-G615 L0/L1 probe: boot-arg gated (-opd_mali_probe), spawns a bounded worker and returns immediately. */
++	{
++		extern void opd_mali_probe_entry(void);
++		opd_mali_probe_entry();
++	}
++
+ #if CONFIG_PROC_UUID_POLICY
+ 	/* Initial proc_uuid_policy subsystem */
+ 	bsd_init_kprintf("calling proc_uuid_policy_init()\n");

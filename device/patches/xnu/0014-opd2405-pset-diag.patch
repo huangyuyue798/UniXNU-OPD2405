@@ -1,0 +1,83 @@
+# OPD2405 bring-up diagnostic: capture processor snapshot at init and panic with details if
+# processor->processor_set becomes NULL before sched_clutch_thread_update_scan.
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -433,6 +433,15 @@
+  *	indicated by cpu_id, and assign to the
+  *	specified processor set.
+  */
++
++#define OPD_DIAG_MAX 32
++uintptr_t opd_diag_proc_va[OPD_DIAG_MAX];
++uint64_t opd_diag_proc_pa[OPD_DIAG_MAX];
++uint64_t opd_diag_proc_pset[OPD_DIAG_MAX];
++uint64_t opd_diag_init_w[OPD_DIAG_MAX][8];
++uint32_t opd_diag_proc_cid[OPD_DIAG_MAX];
++uint32_t opd_diag_count = 0;
++
+ void
+ processor_init(
+ 	processor_t            processor,
+@@ -538,6 +547,18 @@
+ 	processor_list_tail = processor;
+ 	processor_count++;
+ 	processor_array[cpu_id] = processor;
++	if (opd_diag_count < OPD_DIAG_MAX) {
++		extern uint64_t kvtophys(vm_offset_t);
++		uint32_t di = opd_diag_count++;
++		volatile uint64_t *pw = (volatile uint64_t *)processor;
++		opd_diag_proc_va[di] = (uintptr_t)processor;
++		opd_diag_proc_pa[di] = (uint64_t)kvtophys((vm_offset_t)processor);
++		opd_diag_proc_pset[di] = (uint64_t)pset;
++		opd_diag_proc_cid[di] = (uint32_t)cpu_id;
++		for (int k = 0; k < 8; k++) {
++			opd_diag_init_w[di][k] = pw[k];
++		}
++	}
+ }
+ 
+ #if CONFIG_SCHED_SMT
+--- a/osfmk/kern/sched_clutch.c
++++ b/osfmk/kern/sched_clutch.c
+@@ -3725,6 +3725,41 @@
+ 	do {
+ 		do {
+ 			pset = processor->processor_set;
++
++			if (__builtin_expect(pset == NULL, 0)) {
++				extern uint64_t kvtophys(vm_offset_t);
++				extern uintptr_t opd_diag_proc_va[32];
++				extern uint64_t opd_diag_proc_pa[32];
++				extern uint64_t opd_diag_proc_pset[32];
++				extern uint64_t opd_diag_init_w[32][8];
++				extern uint32_t opd_diag_proc_cid[32];
++				extern uint32_t opd_diag_count;
++				volatile uint64_t *pw = (volatile uint64_t *)processor;
++				uint64_t pa_now = (uint64_t)kvtophys((vm_offset_t)processor);
++				uint32_t di;
++				for (di = 0; di < opd_diag_count && di < 32; di++) {
++					if (opd_diag_proc_va[di] == (uintptr_t)processor) {
++						break;
++					}
++				}
++				if (di < opd_diag_count && di < 32) {
++					panic("OPDPSET NULL idx=%u cid=%u proc=%p\n"
++					    "init pset=%llx pa_init=%llx\n"
++					    "now  pa=%llx next=%p\n"
++					    "init w: %llx %llx %llx %llx\n"
++					    "now  w: %llx %llx %llx %llx",
++					    di, opd_diag_proc_cid[di], processor,
++					    (unsigned long long)opd_diag_proc_pset[di],
++					    (unsigned long long)opd_diag_proc_pa[di],
++					    (unsigned long long)pa_now, processor->processor_list,
++					    (unsigned long long)opd_diag_init_w[di][0], (unsigned long long)opd_diag_init_w[di][1],
++					    (unsigned long long)opd_diag_init_w[di][2], (unsigned long long)opd_diag_init_w[di][3],
++					    (unsigned long long)pw[0], (unsigned long long)pw[1], (unsigned long long)pw[2], (unsigned long long)pw[3]);
++				} else {
++					panic("OPDPSET NULL unrec proc=%p pa_now=%llx count=%u", processor,
++					    (unsigned long long)pa_now, opd_diag_count);
++				}
++			}
+ 
+ 			s = splsched();
+ 			pset_lock(pset);

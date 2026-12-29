@@ -1,0 +1,9 @@
+# MT6897 SoC-layer XNU patch series.
+# Keep this file present (even empty) so [kernel] patch_series order stays stable.
+# Add verified patches with numeric prefixes when porting specific subsystems.
+# sheng-platform-power.patch: 15-line hook (guarded by XNU_SHENG_PMGR, =n on MTK)
+# required so patches/xnu-12377/zzz-boot-progress.patch context matches.
+sheng-platform-power.patch
+# ptrauth-string-discriminator.patch: drop the Apple-clang-only 4th (string)
+# argument of __ptrauth so the Linux toolchain's clang can parse it.
+ptrauth-string-discriminator.patch

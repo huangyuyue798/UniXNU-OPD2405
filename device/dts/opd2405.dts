@@ -1,0 +1,88 @@
+/*
+ * OPPO Pad 3 (OPD2405) board DTS - UniXNU format 2.
+ * Syntax from tb365fc.dts: /include/ "mt6897.dtsi" (NOT #include).
+ * Memory must be ONE contiguous range; the ADT generator accepts exactly one.
+ *
+ * VALUE PROVENANCE:
+ *   [LIVE]     - measured on YOUR_DEVICE_SERIAL (2026-12-22)
+ *   [SAME-SOC] - from MT6897 tb375fc (high-confidence, verify against stock DTB)
+ *   [FW-NEEDED]- must come from OPD2405 stock firmware dtbo/boot image
+ */
+
+/dts-v1/;
+/include/ "mt6897.dtsi"
+
+/ {
+    model = "OPPO Pad 3 (OPD2405 / OP6159L1 / k6897v1_64)";
+    compatible = "oppo,opd2405", "mediatek,mt6897";
+
+    /* [LIVE] 12 GB SKU: MemTotal 11944588 kB.
+       [SAME-SOC] MT6897 DRAM base 0x40000000. 12 GiB = 0x3 0000 0000 bytes.
+       reg = <0x0 0x40000000 0x3 0x00000000> for 12 GiB contiguous.
+       [FW-NEEDED] confirm exact DRAM size/end from stock DTB (LK patches this node at boot). */
+    memory@40000000 {
+        device_type = "memory";
+        reg = <0x0 0x40000000 0x3 0x00000000>;
+    };
+
+    chosen {
+        bootargs = "";
+        /* [FW-NEEDED] /chosen initrd from vendor_boot header, LK reserved regions
+           from /proc/iomem. DarwinBoot placeholders (darwinboot-memory-excluded,
+           RAMDisk, TrustCache, RootPolicies) are filled by ADT generator from
+           board.toml [payload.adt] + [bootimg.image]. */
+        linux,initrd-start = <0x0 0x66F00000>;   /* [SAME-SOC] tb365fc ramdisk base */
+        linux,initrd-end   = <0x0 0x6AF00000>;   /* 64 MiB window */
+        /* [SAME-SOC] GOP scanout: atag,videolfb (tb375fc fb_base=0xfc16f000).
+           [FW-NEEDED] OPD2405 actual fb_base/Stride from atag,videolfb at boot. */
+    };
+
+    /* [LIVE] Panel 2800x2000, HUAXING (CSOT), touch NT36532; [SAME-SOC] display
+       register block: dispsys 0x14000000/0x14200000/0x14400000/0x14600000,
+       dsi0 0x1400d000 (INTID 400), dsi1 0x1420d000 (INTID 444), pwm 0x1100e000.
+       [VENDOR-FDT] Panel timing extracted from OPD2405 stock panel driver
+       (oplus24921_nt36532w_2800_2000_dual_dsi_vdo_144hz_csot.ko) via
+       shuilimeiyu/opd2405-mainline panel-opd2405-nt36532.c.
+       120Hz preferred: clock=807045kHz, H 2800/2970/2998/3024,
+                        V 2000/2026/2028/2224 (hskew=1)
+       60Hz:            clock=807045kHz, H same, V 2000/4250/4252/4448
+       144Hz:           clock=931104kHz (2.79Gbps/lane)
+       Dual DSI, 4 lanes/link, DSC 8bpp, pic 1400x2000 per link, RGB888 24bpp.
+       807MHz/931MHz >> EDID 1.4 DTD limit 655.35MHz -> use DisplayID/IOAV timing. */
+    display {
+        compatible = "mediatek,mt6897-display";
+        status = "okay";
+        disp-config0 = <0x0 0x14000000>;
+        disp-config1 = <0x0 0x14200000>;
+        dsi0 = <0x0 0x1400d000>;
+        dsi1 = <0x0 0x1420d000>;
+        pwm = <0x0 0x1100e000>;
+        panel-compatible = "oplus24921_nt36532w_2800_2000_dual_dsi_vdo_144hz_csot";
+        panel-vendor = "HUAXING (CSOT)";
+        panel-width = <2800>;
+        panel-height = <2000>;
+        panel-refresh-hz = <120>;   /* 120Hz preferred; 144Hz requires DVFSRC voltage bump */
+        panel-clock-khz = <807045>;
+        panel-htotal = <3024>;
+        panel-hsync-start = <2970>;
+        panel-hsync-end = <2998>;
+        panel-vtotal = <2224>;
+        panel-vsync-start = <2026>;
+        panel-vsync-end = <2028>;
+        dsi-lanes = <4>;
+        dsc-bpp = <8>;
+    };
+
+    /* [LIVE] Touch IC = NT36532 (FW_NT36532_HUAXING.img in /odm/firmware/tp/24921/).
+       [VENDOR-FDT] compatible "novatek,nf_nt36532"; SPI clock clamped to 1 MHz on
+       OPD2405 (tb375fc board uses 9.6 MHz; mainline OPD2405 doc says 1 MHz).
+       [SAME-SOC] MTK SPI2 0x11012000, reset GPIO60, IRQ GPIO9 - VERIFY for OPD2405. */
+    touch: touch@11012000 {
+        compatible = "novatek,nf_nt36532";
+        reg = <0x0 0x11012000 0x0 0x1000>;
+        spi-max-frequency = <1000000>;
+        novatek,reset-gpio = <&pio 60 0>;   /* VERIFY(OPD2405) */
+        novatek,irq-gpio   = <&pio 9 0x2001>;   /* VERIFY(OPD2405) */
+        status = "okay";
+    };
+};

@@ -1,0 +1,19 @@
+{
+  "rc": 0,
+  "wall_s": 253.0535547733307,
+  "image_sha256": "4f72016842a6470769b4c67dd141de9b35be3fd2802e801ba1f1ec4c1d1bb58a",
+  "tag": "sec158_g1_fix2",
+  "win_sec": 120,
+  "pull_size": 262144,
+  "pull_sha256": "13b4ef8f92944cca1b8d655dee3056c69090d4747ee1b52ed5c775bd7118a9e6",
+  "opdlog_seq": 190,
+  "opdlog_n": 114065,
+  "opdlog_checksum_ok": true,
+  "post_state": {
+    "state": "device",
+    "uid": "0",
+    "slot": "_a",
+    "boot_completed": "1"
+  },
+  "ok": true
+}

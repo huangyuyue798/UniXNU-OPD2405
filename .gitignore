@@ -1,0 +1,29 @@
+# Build outputs and binaries (never commit Apple binaries or firmware blobs)
+*.o
+*.a
+*.so
+*.dylib
+*.macho
+*.img
+*.dmg
+*.bin
+*.nm
+*.dis
+*.o.json
+build/
+build_check/
+__pycache__/
+*.pyc
+
+# Proprietary firmware extracted from a local device
+mali_csffw_blob.h
+mali_csffw.bin
+
+# Local environment / secrets
+local.toml
+.env
+*.log
+
+# Large raw pulls
+_pull_*.bin
+_pull_*.raw

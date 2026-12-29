@@ -1,0 +1,110 @@
+# OPD2405 bring-up: hardware write watchpoints on processor[1].processor_set (V and phystokv aliases)
+# kept armed across context switches via arm_debug_set, panic on first write with writer's stack.
+--- a/osfmk/kern/processor.c
++++ b/osfmk/kern/processor.c
+@@ -434,6 +434,10 @@
+  *	specified processor set.
+  */
+ 
++extern uint64_t opd_wp_vaddr[4];
++extern volatile int opd_wp_armed;
++static uint32_t opd_wp_init_count = 0;
++
+ void
+ processor_init(
+ 	processor_t            processor,
+@@ -539,6 +543,25 @@
+ 	processor_list_tail = processor;
+ 	processor_count++;
+ 	processor_array[cpu_id] = processor;
++	if (opd_wp_init_count < 16) {
++		uint32_t wi = opd_wp_init_count++;
++		extern uint64_t kvtophys(vm_offset_t);
++		extern uint64_t phystokv(uint64_t);
++		extern void opd_apply_wp_now(void);
++		/* Watch the second initialized processor (index 1, cid 1 in field dumps) */
++		if (wi == 1) {
++			uint64_t field_va = (uint64_t)(uintptr_t)&processor->processor_set;
++			uint64_t proc_va  = (uint64_t)(uintptr_t)processor;
++			uint64_t field_pa = kvtophys((vm_offset_t)&processor->processor_set);
++			uint64_t proc_pa  = kvtophys((vm_offset_t)processor);
++			opd_wp_vaddr[0] = field_va & ~7ULL;
++			opd_wp_vaddr[1] = ((uint64_t)phystokv(field_pa)) & ~7ULL;
++			opd_wp_vaddr[2] = proc_va & ~7ULL;
++			opd_wp_vaddr[3] = ((uint64_t)phystokv(proc_pa)) & ~7ULL;
++			opd_wp_armed = 1;
++			opd_apply_wp_now();
++		}
++	}
+ }
+ 
+ #if CONFIG_SCHED_SMT
+--- a/osfmk/arm64/pcb.c
++++ b/osfmk/arm64/pcb.c
+@@ -1564,6 +1564,43 @@
+ 	(void) ml_set_interrupts_enabled(intr);
+ }
+ 
++
++extern uint64_t opd_wp_vaddr[4];
++extern volatile int opd_wp_armed;
++
++/* OPD2405 bring-up: keep hardware write watchpoints armed across context switches. */
++void
++opd_apply_wp_now(void)
++{
++	if (!opd_wp_armed) {
++		return;
++	}
++	uint64_t c = ARM_DBG_CR_ENABLE_ENABLE | ARM_DBG_CR_MODE_CONTROL_PRIVILEGED |
++	    (2ULL << 3) | ARM_DBGWCR_BYTE_ADDRESS_SELECT_MASK;
++	uint32_t n = arm_debug_info()->num_watchpoint_pairs;
++	if (n > 4) {
++		n = 4;
++	}
++	if (n >= 1) {
++		__asm__ volatile("msr DBGWVR0_EL1, %0" :: "r"(opd_wp_vaddr[0]));
++		__asm__ volatile("msr DBGWCR0_EL1, %0" :: "r"(c));
++	}
++	if (n >= 2) {
++		__asm__ volatile("msr DBGWVR1_EL1, %0" :: "r"(opd_wp_vaddr[1]));
++		__asm__ volatile("msr DBGWCR1_EL1, %0" :: "r"(c));
++	}
++	if (n >= 3) {
++		__asm__ volatile("msr DBGWVR2_EL1, %0" :: "r"(opd_wp_vaddr[2]));
++		__asm__ volatile("msr DBGWCR2_EL1, %0" :: "r"(c));
++	}
++	if (n >= 4) {
++		__asm__ volatile("msr DBGWVR3_EL1, %0" :: "r"(opd_wp_vaddr[3]));
++		__asm__ volatile("msr DBGWCR3_EL1, %0" :: "r"(c));
++	}
++	update_mdscr(0, 0x8000); /* MDSCR_EL1[MDE] */
++	__builtin_arm_isb(ISB_SY);
++}
++
+ void
+ arm_debug_set(arm_debug_state_t *debug_state)
+ {
+@@ -1586,6 +1623,7 @@
+ 			arm_debug_set32(debug_state);
+ 		}
+ 	}
++	opd_apply_wp_now();
+ }
+ 
+ #define VM_MAX_ADDRESS32          ((vm_address_t) 0x80000000)
+--- a/osfmk/arm64/sleh.c
++++ b/osfmk/arm64/sleh.c
+@@ -1153,10 +1153,8 @@
+ 		__builtin_unreachable();
+ 
+ 	case ESR_EC_WATCHPT_MATCH_EL1:
+-		/*
+-		 * If we hit a watchpoint in kernel mode, probably in a copyin/copyout which we don't want to
+-		 * abort.  Turn off watchpoints and keep going; we'll turn them back on in return_from_exception..
+-		 */
++		panic_with_thread_kernel_state("OPDWP kernel write watchpoint hit", state);
++		__builtin_unreachable();
+ 		if (FSC_DEBUG_FAULT == ISS_SSDE_FSC(esr)) {
+ 			arm_debug_set(NULL);
+ 			break; /* return to first level handler */

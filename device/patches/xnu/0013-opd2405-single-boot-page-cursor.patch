@@ -1,0 +1,55 @@
+# OPD2405: use a single physical page cursor (avail_start) during boot page allocation.
+#
+# arm_vm_init.c ends with 'first_avail = avail_start', after which alloc_ptpage() and
+# pmap_data.c advance avail_start while pmap_next_page()/pmap_next_page_hi() advanced
+# the separate global first_avail. Both cursors then hand out the same physical pages:
+# pmap_steal_memory() maps a page as data and pmap_enter() -> alloc_ptpage() re-allocates
+# the very same physical page as a page table and bzero()s it, wiping freshly written
+# per-cpu structures (observed on real OPD2405 hardware as processor->processor_set
+# turning from a valid pointer into 0 before sched_clutch_thread_update_scan).
+# Route all boot physical page consumers through avail_start so a page is never given
+# out twice.
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -2774,7 +2774,7 @@
+ static void
+ initialize_ram_ranges(void)
+ {
+-	pmap_paddr_t first = first_avail;
++	pmap_paddr_t first = avail_start;
+ 	pmap_paddr_t end = avail_end;
+ 
+ 	assert(first <= end);
+@@ -2823,7 +2823,7 @@
+ 	if (need_ram_ranges_init) {
+ 		initialize_ram_ranges();
+ 	}
+-	return (unsigned int)atop(avail_end - first_avail);
++	return (unsigned int)atop(avail_end - avail_start);
+ }
+ 
+ 
+@@ -2839,8 +2839,8 @@
+ 	}
+ 
+ 	/* Stolen memory is mapped page by page, so it continues behind an excluded range. */
+-	while (first_avail != avail_end && arm_vm_excluded_range(first_avail, &base, &end) && base <= first_avail) {
+-		first_avail = end;
++	while (avail_start != avail_end && arm_vm_excluded_range(avail_start, &base, &end) && base <= avail_start) {
++		avail_start = end;
+ 	}
+ 	return pmap_next_page(pnum);
+ }
+@@ -2854,9 +2854,9 @@
+ 		initialize_ram_ranges();
+ 	}
+ 
+-	if (first_avail != avail_end) {
+-		*pnum = (ppnum_t)atop(first_avail);
+-		first_avail += PAGE_SIZE;
++	if (avail_start != avail_end) {
++		*pnum = (ppnum_t)atop(avail_start);
++		avail_start += PAGE_SIZE;
+ 		/*
+ 		 * The page array is linear, so the page of an excluded range is reported
+ 		 * in its place. The caller asks pmap_page_is_excluded() and keeps it.

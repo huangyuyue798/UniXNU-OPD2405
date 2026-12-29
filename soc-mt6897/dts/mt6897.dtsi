@@ -1,0 +1,174 @@
+/*
+ * MT6897 SoC base DTSI - UniXNU.
+ * Structure from mt6835-common/dts/mt6835.dtsi (format 2 MTK family).
+ *
+ * VALUE PROVENANCE (important - do not treat all values equally):
+ *   [LIVE]     - measured on OPPO Pad 3 YOUR_DEVICE_SERIAL 2026-12-22
+ *   [SAME-SOC] - from liimagination/UniXNU-tb375fc + hakios-tb375fc (MT6897),
+ *                high-confidence reference but板级仍需用原厂 DTB 复核
+ *   [FW-NEEDED]- MUST come from OPD2405 stock firmware dtbo/boot; cannot infer
+ *   [VENDOR-FDT]- from OPD2405 boot FDT (via shuilimeiyu/opd2405-mainline
+ *                mt6897.dtsi, values taken from reports/20260910-recovery/board.dtb)
+ *
+ * Interrupt specifier note: vendor FDT uses 4 cells (<GIC_SPI n type wakeup>);
+ * we normalize to 3 cells (<SPI n type>) for UniXNU/ADT export.
+ */
+
+/dts-v1/;
+
+/ {
+    #address-cells = <2>;
+    #size-cells = <2>;
+    interrupt-parent = <&gic>;
+
+    cpus {
+        #address-cells = <1>;
+        #size-cells = <0>;
+        /* [SAME-SOC] 13 MHz generic timer (tb375fc). Typical MT6897 value. */
+        timebase-frequency = <13000000>;
+
+        /* [LIVE] /proc/cpuinfo: 4x 0xd46 (A510) + 4x 0xd4d (A715), 0-7 online.
+           [SAME-SOC] MPIDR affinity 0x000-0x300 (A510), 0x400-0x700 (A715).
+           unixnu,cluster-type: "E"=little(A510), "P"=big(A715). */
+        cpu0: cpu@0 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a510";
+            reg = <0x0>;
+            enable-method = "psci";
+            unixnu,cluster-type = "E";
+        };
+        cpu1: cpu@100 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a510";
+            reg = <0x100>;
+            enable-method = "psci";
+            unixnu,cluster-type = "E";
+        };
+        cpu2: cpu@200 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a510";
+            reg = <0x200>;
+            enable-method = "psci";
+            unixnu,cluster-type = "E";
+        };
+        cpu3: cpu@300 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a510";
+            reg = <0x300>;
+            enable-method = "psci";
+            unixnu,cluster-type = "E";
+        };
+        cpu4: cpu@400 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a715";
+            reg = <0x400>;
+            enable-method = "psci";
+            unixnu,cluster-type = "P";
+        };
+        cpu5: cpu@500 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a715";
+            reg = <0x500>;
+            enable-method = "psci";
+            unixnu,cluster-type = "P";
+        };
+        cpu6: cpu@600 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a715";
+            reg = <0x600>;
+            enable-method = "psci";
+            unixnu,cluster-type = "P";
+        };
+        cpu7: cpu@700 {
+            device_type = "cpu";
+            compatible = "arm,cortex-a715";
+            reg = <0x700>;
+            enable-method = "psci";
+            unixnu,cluster-type = "P";
+        };
+    };
+
+    psci: psci {
+        compatible = "arm,psci-1.0";
+        method = "smc";
+    };
+
+    timer {
+        compatible = "arm,armv8-timer";
+        /* [SAME-SOC] ARM arch timer PPIs 13/14/11/10 (tb375fc). */
+        interrupts = <1 13 4>, <1 14 4>, <1 11 4>, <1 10 4>;
+        clock-frequency = <13000000>;
+    };
+
+    /* [VENDOR-FDT] GICv3: GICD 0x0c400000 + 0x0c440000 (from OPD2405 boot FDT,
+       NOT the family-default 0x0c000000 which is occupied by mediatek,gic500).
+       vendor FDT uses 4 cells; normalized to 3 cells for UniXNU/ADT. */
+    gic: interrupt-controller@c400000 {
+        compatible = "arm,gic-v3";
+        reg = <0x0 0x0c400000 0x0 0x40000>,
+              <0x0 0x0c440000 0x0 0x200000>;
+        interrupt-controller;
+        #interrupt-cells = <3>;   /* vendor FDT 4-cell -> normalized 3-cell for ADT */
+        unixnu,adt-name = "intc";   /* unique per exported node */
+    };
+
+    /* [VENDOR-FDT] UART0 0x11001000, IRQ SPI 250 (vendor FDT, not family-default SPI 141).
+       NOTE: vendor cmdline sets mtk_printk_ctrl.disable_uart=1; real console is
+       framebuffer/fbcon. Keep disabled by default. */
+    uart0: serial@11001000 {
+        compatible = "mediatek,mt6577-uart";
+        reg = <0x0 0x11001000 0x0 0x1000>;
+        interrupts = <0 250 4>;
+        status = "disabled";
+    };
+
+    /* [VENDOR-FDT] UFS uses MAINLINE mt8183 compatible (ufs-mediatek.c works).
+       reg size 0x3000, IRQ SPI 168. Needs regulator_ignore_unused boot arg. */
+    ufsphy: ufsphy@112a0000 {
+        compatible = "mediatek,mt8183-ufsphy";
+        reg = <0x0 0x112a0000 0x0 0x10000>;
+        #phy-cells = <0>;
+        status = "okay";
+    };
+    ufs: ufshci@112b0000 {
+        compatible = "mediatek,mt8183-ufshci";
+        reg = <0x0 0x112b0000 0x0 0x3000>;
+        interrupts = <0 168 4>;
+        phys = <&ufsphy>;
+        phy-names = "ufsphy";
+        status = "okay";
+    };
+
+    /* [VENDOR-FDT] pinctrl / GPIO controller: 10 register windows from OPD2405
+       boot FDT (mainline mt6897.dtsi pio@10005000), gpio-cells = 2. */
+    pio: pinctrl@10005000 {
+        compatible = "mediatek,mt6897-pinctrl";
+        reg = <0x0 0x10005000 0x0 0x1000>,
+              <0x0 0x11b20000 0x0 0x1000>,
+              <0x0 0x11c00000 0x0 0x1000>,
+              <0x0 0x11d30000 0x0 0x1000>,
+              <0x0 0x11d40000 0x0 0x1000>,
+              <0x0 0x11d50000 0x0 0x1000>,
+              <0x0 0x11ea0000 0x0 0x1000>,
+              <0x0 0x11eb0000 0x0 0x1000>,
+              <0x0 0x11f20000 0x0 0x1000>,
+              <0x0 0x11f30000 0x0 0x1000>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        interrupt-controller;
+        #interrupt-cells = <2>;
+    };
+
+    /* [SAME-SOC] Mali-G615: GPU 0x13000000, GPUEB 0x13c00000, JOB INTID 618. */
+    gpu: gpu@13000000 {
+        compatible = "arm,mali-g615", "arm,mali-valhall-csf";
+        reg = <0x0 0x13000000 0x0 0x480000>;
+        interrupts = <0 586 4>;   /* SPI 586 -> INTID 618 */
+        status = "disabled";   /* stage 5 */
+    };
+    gpueb: gpueb@13c00000 {
+        compatible = "mediatek,mt6897-gpueb";
+        reg = <0x0 0x13c00000 0x0 0x10000>;
+        status = "disabled";   /* stage 5 */
+    };
+};

@@ -1,0 +1,24 @@
+# Copy to unixnu.local.toml and fill with local paths. NEVER commit unixnu.local.toml.
+
+[local]
+# drivers = ["../drivers/MtkUfs", "../drivers/MaliG615"]
+# kits = []
+# patches = []
+# scripts = []
+# package = "../unixnu-opd2405/package"
+
+[[source]]
+kind = "soc"
+name = "mt6897"
+local = "../UniXNU-mt6897-common"
+
+[build]
+device = "opd2405"
+uefi = "../uefi-opd2405"
+# edk2 = "/path/to/edk2"
+# clang_bin = "/opt/unixnu-linux/bin"
+# kernel_sdk = "/path/to/IPhoneOS.sdk"
+# kernelcache = "/path/to/kernelcache"
+# unique_chip_id = "REQUIRED"
+# jobs = 8
+# target = "DEBUG"

@@ -1,0 +1,11 @@
+# OPD2405 proprietary firmware manifest.
+# EXACT format from tb365fc: `relative path | source | SHA-256 | consumer`
+# Hashes only - NO extracted blobs committed. Vendor firmware comes from the
+# device owner's own stock firmware and is git-ignored.
+
+vendor_boot.img | stock OPD2405 vendor_boot_a (display.id REQUIRED) | REQUIRED_SHA256 | firmware, cpu, memory, display, input, network
+dtbo.img | stock OPD2405 dtbo_a | REQUIRED_SHA256 | display, input
+boot.img | stock OPD2405 boot_a | REQUIRED_SHA256 | firmware
+lk.img | stock OPD2405 lk_a | REQUIRED_SHA256 | firmware
+vendor/firmware/mali_csffw.bin | stock vendor firmware | REQUIRED_SHA256 | gpu
+vendor/firmware/nt36532_fw.bin | stock vendor firmware (VERIFY name) | REQUIRED_SHA256 | input

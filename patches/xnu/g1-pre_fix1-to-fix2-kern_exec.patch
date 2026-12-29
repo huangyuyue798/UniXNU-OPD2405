@@ -1,0 +1,138 @@
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -11653,8 +11653,12 @@
+ 			native_bindfs_boot_mount = 0;
+ 		}
+ 	}
+-	printf("OPD_GUI_PREP plist_rc=%d sh_rc=%d lib_bind_rc=%d ukr=%x scratch=%llx dummy=%u\n",
+-	    e1, e2, me, (unsigned int)ukr, (unsigned long long)scratch, (unsigned int)libbind_dummy);
++	int sys_me = -1;
++	if (ukr == KERN_SUCCESS && scratch != 0) {
++		sys_me = opd_desktop_bindfs_mount(p, scratch, "/private/opd_sys_inst", "/System", MNT_UNION);
++	}
++	printf("OPD_GUI_PREP plist_rc=%d sh_rc=%d lib_bind_rc=%d ukr=%x scratch=%llx dummy=%u sys_bind_rc=%d\n",
++	    e1, e2, me, (unsigned int)ukr, (unsigned long long)scratch, (unsigned int)libbind_dummy, sys_me);
+ }
+ 
+ static int opd_desktop_bridge_exec_ram(proc_t p, user_addr_t scratch, user_addr_t envp)
+@@ -11703,7 +11707,16 @@
+ 		"/sbin/mount_apfs -o union \"$v\" /private 2>&1; "
+ 		"if /usr/bin/touch /private/.mntok 2>/dev/null; then /bin/rm -f /private/.mntok; MNT_OK=1; MNT_V=$v; echo OPD_DP_MOUNTED_UNION=$v; break; fi; "
+ 		"done; echo OPD_DP_MNT_OK=$MNT_OK; "
+-		"if [ \"$MNT_OK\" = \"1\" ] && [ -n \"$MNT_V\" ]; then /bin/mkdir -p /private/var/db/timezone /private/var/db/icu 2>/dev/null; /sbin/mount_apfs \"$MNT_V\" /System/Volumes/Data 2>&1; echo OPD_DP_DATA_MNT=$?; fi; ";
++		"if [ \"$MNT_OK\" = \"1\" ] && [ -n \"$MNT_V\" ]; then /bin/mkdir -p /private/var/db/timezone /private/var/db/icu 2>/dev/null; /sbin/mount_apfs \"$MNT_V\" /System/Volumes/Data 2>&1; echo OPD_DP_DATA_MNT=$?; fi; "
++		"if [ \"$MNT_OK\" = \"1\" ]; then TPL=/System/Library/Templates/Data/private; echo OPD_DSLOCAL_BEGIN; /bin/ls -ld \"$TPL\" \"$TPL/var/db/dslocal\" 2>&1; "
++		"/bin/mkdir -p /private/var/db 2>/dev/null; "
++		"if [ -d \"$TPL/var/db/dslocal\" ]; then /bin/cp -Rp \"$TPL/var/db/dslocal\" /private/var/db/ 2>&1; echo OPD_DSLOCAL_CP_RC=$?; else echo OPD_DSLOCAL_TPL_MISSING; fi; "
++		"if [ -d \"$TPL/etc\" ] && [ ! -e /private/etc/hosts ]; then /bin/cp -Rp \"$TPL/etc\" /private/ 2>&1; echo OPD_ETC_CP_RC=$?; fi; "
++		"/bin/mkdir -p /private/var/db/dslocal/nodes/Default/users /private/var/db/dslocal/nodes/Default/groups /private/var/db/dslocal/nodes/Default/aliases /private/var/db/dslocal/nodes/Default/computers /private/var/db/dslocal/nodes/Default/networks 2>&1; "
++		"/bin/ls -ld /var/db/dslocal /var/db/dslocal/nodes /var/db/dslocal/nodes/Default /private/var/db/dslocal/nodes/Default/groups/admin.plist /private/var/db/dslocal/nodes/Default/users/root.plist 2>&1; "
++		"echo OPD_DSLOCAL_COUNTS groups=$(/bin/ls /private/var/db/dslocal/nodes/Default/groups 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' ') users=$(/bin/ls /private/var/db/dslocal/nodes/Default/users 2>/dev/null | /usr/bin/wc -l | /usr/bin/tr -d ' '); "
++		"echo OPD_DSLOCAL_DONE; fi; "
++		"/bin/mkdir -p /private/etc /private/opd_sys_inst/Installation 2>/dev/null; /usr/bin/touch /private/etc/rc.cdrom 2>&1; echo OPD_INST_SEED_RC=$?; ";
+ 	const char *p2_md0 =
+ 		" 2>&1; echo OPD_DP_NEWFS_MD0=$?; "
+ 		"/sbin/mount_apfs /dev/md0 /private 2>&1; "
+@@ -11715,7 +11728,7 @@
+ 	const char *tend = opd_find_sub(tpos, "; while true");
+ 	size_t tl = tend ? (size_t)(tend - tpos) : strlen(tpos);
+ 	const char *gopKick = "echo OPD_GOP_START_GO; /bin/sleep 5; ";
+-	const char *guiPrep = "if [ \"$MNT_OK\" = \"1\" ]; then /bin/mkdir -p /private/opd_Library/LaunchDaemons /private/opd_Library/Preferences/Logging /private/var/db/ManagedConfigurationFiles/BackgroundTaskServices/LaunchDaemons /private/opd_bindtest 2>&1; /usr/bin/caffeinate -dimsu -t 180 >/dev/null 2>&1 & echo OPD_GUI_PREP_GO_; /bin/sleep 2; fi; ";
++	const char *guiPrep = "if [ \"$MNT_OK\" = \"1\" ]; then /bin/mkdir -p /private/opd_Library/LaunchDaemons /private/opd_Library/Preferences/Logging /private/var/db/ManagedConfigurationFiles/BackgroundTaskServices/LaunchDaemons /private/opd_bindtest 2>&1; /usr/bin/caffeinate -dimsu -t 180 >/dev/null 2>&1 & echo OPD_GUI_PREP_GO_; /bin/sleep 2; /bin/ls -ld /etc/rc.cdrom /System/Installation /System/Library/Templates 2>&1; echo OPD_INST_VERIFY_DONE; fi; ";
+ 	const char *snapLoop =
+ 		"( echo OPD_SUB_START;\n"
+ 		"/usr/bin/log stream --info --style compact --predicate 'process == \"WindowServer\" OR process == \"loginwindow\" OR process == \"runningboardd\"' > /private/opd_ulog.txt 2>&1 &\n"
+@@ -11977,7 +11990,92 @@
+ 			memcpy(s_sec60_buf + 1488, g4, 16);
+ 		}
+ 	}
+-	opd_logbuf_snapshot(s_sec60_buf + 1536, 2560U);
++	/* G1 read-only summary at S60 1536..2048 (single monitor writer, zero hot-path hooks). */
++	{
++		extern volatile uint64_t g_opd_irq_box[8][8];
++		extern volatile uint64_t g_opd_last_cs[8][8];
++		extern volatile uint64_t g_opd_core_mpidr_by_box[8];
++		uint64_t w[64];
++		for (int q = 0; q < 64; ++q) w[q] = 0;
++		memcpy(w, "OPDG1M01", 8);
++		static uint64_t s_g1s_prev_pct = 0, s_g1s_tick = 0, s_g1s_max_mon_ms = 0;
++		static uint64_t s_max_irq_ms[8], s_irq_ep[8], s_max_cs_ms[8], s_cs_ep[8];
++		static uint8_t s_in_irq[8], s_in_cs[8], s_irq_init = 0;
++		static uint64_t s_ld_first_el = 0, s_ld_ticks = 0, s_ld_last_el = 0;
++		static uint64_t s_ws_first_el = 0, s_ws_ticks = 0, s_ws_last_el = 0, s_ws_miss_after = 0;
++		uint64_t arm_p = __atomic_load_n(&s_opd_bg_arm_pct, __ATOMIC_RELAXED);
++		w[1] = ++s_g1s_tick;
++		w[2] = nowp;
++		w[3] = frq;
++		w[4] = arm_p;
++		w[5] = (arm_p != 0ULL && nowp > arm_p) ? ((nowp - arm_p) * 1000ULL / frq) : 0ULL;
++		if (s_g1s_prev_pct != 0ULL && nowp > s_g1s_prev_pct) {
++			uint64_t gms = (nowp - s_g1s_prev_pct) * 1000ULL / frq;
++			if (gms > s_g1s_max_mon_ms) s_g1s_max_mon_ms = gms;
++		}
++		s_g1s_prev_pct = nowp;
++		w[6] = s_g1s_max_mon_ms;
++		for (int c = 0; c < 8; ++c) {
++			uint64_t its = __atomic_load_n(&g_opd_irq_box[c][0], __ATOMIC_RELAXED);
++			uint64_t cts = __atomic_load_n(&g_opd_last_cs[c][0], __ATOMIC_RELAXED);
++			uint64_t mp = __atomic_load_n(&g_opd_last_cs[c][7], __ATOMIC_RELAXED);
++			if (!mp) mp = __atomic_load_n(&g_opd_core_mpidr_by_box[c], __ATOMIC_RELAXED);
++			w[7 + c] = mp;
++			w[47 + c] = its;
++			if (arm_p != 0ULL && nowp >= arm_p && s_irq_init) {
++				uint64_t iage = (its != 0ULL && nowp > its) ? ((nowp - its) * 1000ULL / frq) : 0ULL;
++				uint64_t cage = (cts != 0ULL && nowp > cts) ? ((nowp - cts) * 1000ULL / frq) : 0ULL;
++				if (iage >= 500ULL) {
++					if (!s_in_irq[c]) { s_in_irq[c] = 1; s_irq_ep[c]++; }
++					if (iage > s_max_irq_ms[c]) s_max_irq_ms[c] = iage;
++				} else {
++					s_in_irq[c] = 0;
++				}
++				if (cage >= 500ULL) {
++					if (!s_in_cs[c]) { s_in_cs[c] = 1; s_cs_ep[c]++; }
++					if (cage > s_max_cs_ms[c]) s_max_cs_ms[c] = cage;
++				} else {
++					s_in_cs[c] = 0;
++				}
++			}
++			w[15 + c] = s_max_irq_ms[c];
++			w[23 + c] = s_irq_ep[c];
++			w[31 + c] = s_max_cs_ms[c];
++			w[39 + c] = s_cs_ep[c];
++		}
++		s_irq_init = 1;
++
++		int ld_ok = 0, ws_ok = 0, ld_pid_v = 0, ws_pid_v = 0;
++		proc_t lp1 = proc_find(1);
++		if (lp1) {
++			if (lp1->p_stat != SZOMB && lp1->p_comm && lp1->p_comm[0] == 'l') { ld_ok = 1; ld_pid_v = (int)proc_getpid(lp1); }
++			proc_rele(lp1);
++		}
++		for (int pid = 2; pid <= 480; ++pid) {
++			proc_t pp = proc_find(pid);
++			if (!pp) continue;
++			if (pp->p_stat != SZOMB && pp->p_comm && strcmp(pp->p_comm, "WindowServer") == 0) { ws_ok = 1; ws_pid_v = (int)proc_getpid(pp); }
++			proc_rele(pp);
++		}
++		uint64_t wel_ms = w[5];
++		if (ld_ok) {
++			if (!s_ld_first_el) s_ld_first_el = wel_ms ? wel_ms : 1ULL;
++			s_ld_ticks++;
++			s_ld_last_el = wel_ms;
++		}
++		if (ws_ok) {
++			if (!s_ws_first_el) s_ws_first_el = wel_ms ? wel_ms : 1ULL;
++			s_ws_ticks++;
++			s_ws_last_el = wel_ms;
++		} else if (s_ws_first_el) {
++			s_ws_miss_after++;
++		}
++		w[55] = s_ld_first_el; w[56] = s_ld_ticks; w[57] = (uint64_t)(unsigned int)ld_pid_v; w[58] = s_ld_last_el;
++		w[59] = s_ws_first_el; w[60] = s_ws_ticks; w[61] = (uint64_t)(unsigned int)ws_pid_v; w[62] = s_ws_last_el;
++		w[63] = s_ws_miss_after;
++		memcpy(s_sec60_buf + 1536, w, sizeof(w));
++	}
++	opd_logbuf_snapshot(s_sec60_buf + 2048, 2048U);
+ 
+ 	if (src == 2) {
+ 		int tries = 0;

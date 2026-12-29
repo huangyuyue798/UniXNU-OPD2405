@@ -1,0 +1,408 @@
+name: package-opd2405
+
+# PRIVATE REPOSITORY ONLY.
+# The artifacts of the macOS job contain Apple binaries (kernelcache components,
+# prelink, Data seed, kernel.macho). Do NOT publish artifacts, do NOT fork to a
+# public repository, and delete downloaded artifacts after use.
+#
+# Adapted from UniXNU/UniXNU examples/device/.github/workflows/package.yml and
+# docs/porting/packaging.md to this board's real layout:
+#
+#   <workspace>/
+#     device/                  this repository (unixnu-opd2405)
+#     UniXNU/                  UniXNU/UniXNU framework checkout
+#     UniXNU-mt6897-common/    MT6897 SoC layer   (feeds.toml: local = "../UniXNU-mt6897-common")
+#     uefi-opd2405/            Mu-Silicium UEFI   (board.toml: [package] unixnu = "../UniXNU",
+#                                                  scripts/package.sh --uefi ../uefi-opd2405)
+#
+# BEFORE THE FIRST RUN: push uefi-opd2405 and UniXNU-mt6897-common as PRIVATE
+# repositories and replace the two "REPLACE/..." repository owners below (or
+# switch feeds.toml to git + commit pins). If UniXNU/UniXNU or those two
+# repositories are private, the default github.token cannot read them: pass a
+# PAT secret (token: ${{ secrets.<PAT> }}) to those checkout steps. The board
+# itself is built with scripts/package.sh -> "./unixnu release"; nothing in
+# this file names a toolchain path the board does not already declare in
+# board.toml. The package job needs example = false in board.toml: while the
+# board is an example, "unixnu release" refuses to run (deliberate gate).
+#
+# opd2405 ships a single OS profile: macOS 27.3 arm64e ([board] os_profile =
+# "macos-27.3-26C5035r"; package.sh maps --os macos-27 to it). NativeMetal is
+# not checked out: the board has a Mali-G615, not an Adreno GPU.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: "OS profile of the images (opd2405 only carries the macOS 27.3 profile)"
+        type: choice
+        options: ["macos-27"]
+        default: "macos-27"
+      page_size:
+        description: "CPU page size (16k = 16 KiB CPU + 4 KiB GPU SMMU hybrid; 4k needs configs/opd2405_4k_defconfig)"
+        type: choice
+        options: ["16k", "4k"]
+        default: "16k"
+      gpu_backend:
+        description: "GPU backend forwarded to unixnu release (opd2405 has no Adreno/Mali userspace addon yet; keep native)"
+        type: choice
+        options: ["native", "m2v"]
+        default: "native"
+      unixnu_ref:
+        description: "UniXNU core ref (empty: match this branch if it exists on UniXNU/UniXNU, else main)"
+        type: string
+        default: ""
+      init_data:
+        description: "Create a NEW installation seed if no saved seed exists (macOS 27.3 seed script runs as root on the runner)"
+        type: boolean
+        default: true
+      data_size_gib:
+        description: "Optional Data partition size in GiB (empty: board.toml [payload.runtime] data_gib = 210)"
+        type: string
+        default: ""
+      unique_chip_id:
+        description: "Optional 8-hex-digit platform seed (empty: secret UNIXNU_UNIQUE_CHIP_ID, else default 00000001)"
+        type: string
+        default: ""
+      data_seed_url:
+        description: "Optional original data.dbr URL for an existing installation; otherwise use the saved cache"
+        type: string
+        default: ""
+      data_seed_sha256:
+        description: "Required SHA-256 when data_seed_url is supplied"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
+  cancel-in-progress: true
+
+jobs:
+  # Linux, fast: no Apple binaries, no toolchain. Parses the board files and
+  # drives the real UniXNU CLI (defconfig + status --json) before any macOS
+  # minute is spent.
+  validate:
+    name: validate (Linux, fast)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+
+      - name: Checkout UniXNU framework
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.unixnu_ref || 'main' }}
+          path: UniXNU
+
+      - name: Checkout MT6897 SoC layer (feeds.toml local = ../UniXNU-mt6897-common)
+        uses: actions/checkout@v4
+        with:
+          repository: REPLACE/UniXNU-mt6897-common
+          path: UniXNU-mt6897-common
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Parse every board TOML file
+        run: |
+          python3 - <<'PY'
+          import pathlib, tomllib
+          count = 0
+          for p in sorted(pathlib.Path('device').rglob('*.toml')):
+              tomllib.loads(p.read_text(encoding='utf-8'))
+              print('TOML OK', p)
+              count += 1
+          assert count, 'no TOML files found'
+          print(f'parsed {count} TOML files')
+          PY
+
+      - name: Porting record check
+        run: python3 UniXNU/scripts/porting-record.py check --device device
+
+      - name: defconfig + status smoke test (real CLI)
+        run: |
+          cd UniXNU
+          chmod +x ./unixnu
+          ./unixnu defconfig opd2405_defconfig -D ../device --os macos-27
+          ./unixnu status --json -D ../device > ../status.json
+          python3 - ../status.json <<'PY'
+          import json, sys
+          status = json.load(open(sys.argv[1], encoding='utf-8'))
+          assert status['configured'] is True, 'defconfig did not configure the board'
+          assert status['name'] == 'opd2405', status['name']
+          components = sorted(c['id'] for c in status['components'])
+          print('configured:', status['configured'])
+          print('components:', ', '.join(components))
+          print('patches in order:', len(status['patch_order']))
+          assert components == ['AppleKeyStoreState', 'ArmCpu', 'ArmDTPlatform', 'DarwinBoot', 'SoftwareAES', 'XnuPrelink'], components
+          PY
+
+      - name: package.sh dry run (resolves the release command without building)
+        working-directory: device
+        run: |
+          bash scripts/package.sh --dry-run --os macos-27 --unixnu ../UniXNU \
+            --uefi ../uefi-opd2405 --skip-extract
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opd2405-status
+          path: status.json
+          retention-days: 1
+
+  # macOS only: Xcode kernel build, Data seed, --skip-setup / seed-data-grow and
+  # the firmware volume all need Apple clang, hdiutil / diskutil and Homebrew
+  # dtc/llvm/lld; they cannot run on Linux or WSL2.
+  package:
+    name: macOS kernel + payload + boot image (private artifacts)
+    runs-on: macos-26
+    needs: validate
+    timeout-minutes: 360
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - name: resolve refs and build paths
+        id: refs
+        env:
+          INPUT_UNIXNU_REF: ${{ inputs.unixnu_ref }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          resolve_ref() {
+            local repo="$1"
+            local override="$2"
+            if [ -n "$override" ]; then
+              echo "$override"
+              return
+            fi
+            if [ -n "$BRANCH_NAME" ] && git ls-remote --exit-code --heads "https://github.com/$repo.git" "$BRANCH_NAME" >/dev/null 2>&1; then
+              echo "$BRANCH_NAME"
+            else
+              echo "main"
+            fi
+          }
+          UNIXNU_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_UNIXNU_REF")
+          # "unixnu release" writes out/<device>/<os_profile>/<config>/ below the
+          # UniXNU checkout; the config directory is the defconfig without its
+          # _defconfig suffix (opd2405_defconfig -> opd2405).
+          {
+            echo "unixnu_ref=$UNIXNU_REF"
+            echo "os_dir=macos-27.3-26C5035r"
+            echo "cfg_dir=opd2405"
+            echo "work_dir=UniXNU/out/opd2405/macos-27.3-26C5035r/opd2405"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout device repository
+        uses: actions/checkout@v4
+        with:
+          path: device
+          submodules: recursive
+
+      - name: Checkout UniXNU framework
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ steps.refs.outputs.unixnu_ref }}
+          path: UniXNU
+          submodules: recursive
+
+      - name: Checkout uefi-opd2405 (this board's firmware checkout)
+        uses: actions/checkout@v4
+        with:
+          repository: REPLACE/uefi-opd2405
+          path: uefi-opd2405
+          submodules: recursive              # the firmware volume builds from the checkout's submodules
+
+      - name: Checkout MT6897 SoC layer (feeds.toml local = ../UniXNU-mt6897-common)
+        uses: actions/checkout@v4
+        with:
+          repository: REPLACE/UniXNU-mt6897-common
+          path: UniXNU-mt6897-common
+
+      - name: select Xcode
+        run: |
+          XCODE_DEV=""
+          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+            XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
+          else
+            LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_26" ] && [ -d "$LATEST_26/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_26/Contents/Developer"
+            elif [ -d "/Applications/Xcode.app/Contents/Developer" ]; then
+              XCODE_DEV="/Applications/Xcode.app/Contents/Developer"
+            fi
+          fi
+          [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
+          echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: tools
+        run: |
+          brew install dtc llvm lld cmake mtools ninja bison pkgconf blacktop/tap/ipsw unifdef zstd openssl@3
+          LLVM_PREFIX=$(brew --prefix llvm)
+          LLD_PREFIX=$(brew --prefix lld)
+          BISON_PREFIX=$(brew --prefix bison)
+          # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU and macOS targets cleanly.
+          {
+            echo "$BISON_PREFIX/bin"
+          } >> "$GITHUB_PATH"
+          # EDK II CLANGPDB toolchain directory (firmware step reads CLANG_BIN):
+          # clang + llvm-lib + llvm-rc + llvm-nm + llvm-objcopy + lld-link.
+          TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
+          mkdir -p "$TOOLCHAIN_DIR"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
+          done
+          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+
+          # Fail fast, naming any missing tool, before starting the build.
+          ok=1
+          for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
+                   mformat mcopy ipsw unifdef zstd; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
+          done
+          for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
+            [ -x "$TOOLCHAIN_DIR/$t" ] || { echo "missing LLVM tool: $t"; ok=0; }
+          done
+          [ "$ok" = 1 ]
+
+      - name: firmware DTB for the FDF (build-only fallback)
+        run: |
+          # Resources/DTBs/opd2405.dtb is git-ignored (it must come from the measured
+          # OPD2405 board FDT). Without it the FDF's FILE FREEFORM section does not
+          # resolve. uefi-opd2405/Building.md documents the reference-skeleton build
+          # as a fallback for a build-only run; it is NOT hardware-qualified.
+          if [ ! -f uefi-opd2405/Resources/DTBs/opd2405.dtb ]; then
+            echo "::warning::uefi-opd2405/Resources/DTBs/opd2405.dtb missing; compiling the reference skeleton as a build-only fallback (not hardware-qualified)"
+            dtc -I dts -O dtb -o uefi-opd2405/Resources/DTBs/opd2405.dtb uefi-opd2405/Resources/DTBs/opd2405.dts
+          fi
+          ls -l uefi-opd2405/Resources/DTBs/opd2405.dtb
+
+      - name: platform seed
+        id: seed-key
+        env:
+          INPUT_SEED: ${{ inputs.unique_chip_id }}
+          SECRET_SEED: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+          INPUT_DATA_GIB: ${{ inputs.data_size_gib }}
+        run: |
+          SEED="${INPUT_SEED:-${SECRET_SEED:-00000001}}"
+          if ! [[ "$SEED" =~ ^[0-9a-fA-F]{8}$ ]]; then
+            echo "unique_chip_id / UNIXNU_UNIQUE_CHIP_ID must be 8 hex digits, got '$SEED'" >&2
+            exit 1
+          fi
+          if [ -n "$INPUT_DATA_GIB" ] && ! [[ "$INPUT_DATA_GIB" =~ ^[1-9][0-9]*$ ]]; then
+            echo "data_size_gib must be a positive integer GiB, got '$INPUT_DATA_GIB'" >&2
+            exit 1
+          fi
+          if [ -z "$INPUT_SEED" ] && [ -z "$SECRET_SEED" ]; then
+            echo "::notice::Using public default platform seed 00000001. Set the UNIXNU_UNIQUE_CHIP_ID secret to this device's real seed."
+          fi
+          python3 - "$SEED" <<'PY'
+          import hashlib, os, sys
+          seed = sys.argv[1].lower()
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              out.write('seed=' + seed + '\n')
+              out.write('key=data-seed-v3-' + hashlib.sha256(seed.encode()).hexdigest()[:16] + '\n')
+          PY
+
+      - uses: actions/cache/restore@v4
+        id: data-cache
+        with:
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
+          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ inputs.page_size }}
+
+      - name: prepare preserved Data seed
+        env:
+          INIT_DATA: ${{ inputs.init_data }}
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, urllib.request
+          inputs = json.loads(pathlib.Path(os.environ['GITHUB_EVENT_PATH']).read_text()).get('inputs', {})
+          path = pathlib.Path(os.environ['WORK_DIR']) / 'runtime/data.dbr'
+          url = (inputs.get('data_seed_url') or '').strip()
+          digest = (inputs.get('data_seed_sha256') or '').strip().lower()
+          if url:
+              print('::add-mask::' + url)
+              if not url.startswith('https://') or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest):
+                  raise SystemExit('A seed URL requires HTTPS and its SHA-256')
+              with urllib.request.urlopen(url, timeout=120) as source:
+                  data = source.read(64 * 1024 * 1024 + 1)
+              if len(data) > 64 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit('Seed size or SHA-256 mismatch')
+              if path.exists() and path.read_bytes() != data:
+                  raise SystemExit('Saved seed differs; preserve and inspect it instead of replacing this installation')
+              path.parent.mkdir(parents=True, exist_ok=True)
+              path.write_bytes(data)
+          if not path.is_file() and os.environ['INIT_DATA'] != 'true':
+              raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
+          PY
+
+      - name: package
+        working-directory: device
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+          UNIXNU_DATA_GIB: ${{ inputs.data_size_gib }}
+          GITHUB_TOKEN: ${{ github.token }}
+          INIT_DATA: ${{ inputs.init_data }}
+          OS_PROFILE: ${{ inputs.os }}
+          PAGE_SIZE: ${{ inputs.page_size }}
+          GPU_BACKEND: ${{ inputs.gpu_backend }}
+        run: |
+          if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
+            export UNIXNU_LAB_PASSWORD="password"
+            echo "::warning::UNIXNU_LAB_PASSWORD is not set; using public default password 'password' for user 'unixnu'. Change it after first login!"
+          fi
+          # Remove --skip-extract once scripts/extract-files.py and proprietary-files.txt @fetch entries are configured.
+          args=(
+            --os "$OS_PROFILE"
+            --page-size "$PAGE_SIZE"
+            --gpu-backend "$GPU_BACKEND"
+            --unixnu ../UniXNU
+            --uefi ../uefi-opd2405
+            --skip-extract
+          )
+          if [ "$INIT_DATA" = "true" ]; then
+            args+=(--init-data)
+          fi
+          bash scripts/package.sh "${args[@]}"
+
+      - uses: actions/cache/save@v4
+        if: always() && steps.data-cache.outputs.cache-hit != 'true' && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
+        with:
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
+          key: ${{ steps.seed-key.outputs.key }}-${{ inputs.os }}-${{ inputs.page_size }}
+
+      - name: installation seed backup
+        if: always() && hashFiles(format('{0}/runtime/data.dbr', steps.refs.outputs.work_dir)) != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: installation-seed-${{ inputs.os }}-${{ inputs.page_size }}
+          retention-days: 1
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
+            ${{ steps.refs.outputs.work_dir }}/runtime/inputs.json
+
+      - name: images
+        uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ inputs.os }}-${{ inputs.page_size }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            ${{ steps.refs.outputs.work_dir }}/boot/boot.img
+            ${{ steps.refs.outputs.work_dir }}/payload/payload.img
+            ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
+            ${{ steps.refs.outputs.work_dir }}/package.manifest.json
