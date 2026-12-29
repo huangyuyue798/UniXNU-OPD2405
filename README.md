@@ -1,212 +1,164 @@
 # UniXNU on OPPO OPD2405 (OPPO Pad 3) — Native macOS 27.3 Port
 
-> **Language**: English first, 中文说明见 [下半部分](#中文说明第二语言).
-> **Status (2026-12-29)**: Work in progress. **8-core CPU SMP bring-up (Milestone M1 / Gate G1) passed two consecutive 120-second on-device acceptance runs** with `WindowServer` launched and alive for the full window and clean automatic rollback to ColorOS `_a`. The native GUI desktop is **not yet displayed**: Gate G2 (WindowServer software composition) is currently blocked by `opendirectoryd` failing fast on `/Search` in normal (non-installer) mode, which prevents `libinfo` from registering.
+[![Language: English](https://img.shields.io/badge/Language-English-blue)](README.md)
+[![语言: 简体中文](https://img.shields.io/badge/语言-简体中文-red)](README.zh-CN.md)
+[![License](https://img.shields.io/badge/License-BSD--2--Clause--Patent-green)](LICENSE)
+[![G1 8-Core SMP](https://img.shields.io/badge/G1_8--Core_SMP-PASS_2%2F2-brightgreen)](#4-completed-8-core-contribution-m1--g1)
+[![GPU CSF](https://img.shields.io/badge/GPU_CSF_L2%2FL3_HW-PASS-blueviolet)](#5-gpu-driver-progress-mali-g615-mc6)
+
+**Language / 语言：** [English](README.md) | **[简体中文](README.zh-CN.md)** *(click to switch)*
+
+> **Status snapshot (2026-12-29, after `sec260` / `swcomp98`)**
+> **Work in progress.** 8-core CPU SMP stability (Gate G1 / M1) passed two consecutive 120-second real-device runs; **Mali-G615 CSF kernel command-stream bring-up has passed L2 and L3 on real hardware** (`L2=300`, `L3 r=300 ok=256 fl=0`). Current Gate G2 is blocked by OpenDirectory `/Search` failing fast in normal mode, which stops `libinfo` registration and stalls `WindowServer` before SkyLight `WaitMetal`.
 
 ---
 
-## English
+## 1. Ultimate Goal — Full Hardware Driver Completeness, Not Just Screen + Touch
 
-### 1. Goal and platform
+**Our goal is to make every hardware subsystem and peripheral on the OPPO OPD2405 work properly under native macOS 27.3 — a genuinely usable macOS tablet, not merely "screen lights up + touch works".**
 
-This project ports **macOS 27.3 (26C5035r, arm64e, XNU 12377.121.6)** natively to the **OPPO OPD2405** tablet through [UniXNU](https://github.com/UniXNU/UniXNU), running under the `xun` hypervisor on an unlocked A/B dual-boot device. The end goal is a **real macOS `WindowServer` desktop on the internal panel with working touch input** — no kernel-drawn fake desktops, no `cpus=1` workarounds, and no global AMFI/code-signing bypass.
+Lighting up the real `WindowServer` desktop (Gate G3) and enabling touch (Gate G4) are only **Phase I — the core GUI foundation**. On top of that, the project explicitly includes:
+
+- **Phase II — Native GPU / Metal acceleration** on Mali-G615 MC6 (IOKit GPU provider, IOSurface sharing, Metal plugin/ICD, shader compiler pipeline).
+- **Phase III — Full peripheral driver bring-up**: native display pipeline and backlight brightness, touch **and active stylus**, audio speakers/amps/microphones/headset jack, **Wi-Fi 6 + Bluetooth 5.4 (+ GNSS/FM)**, **battery gauge, PMIC and SuperVOOC fast charging**, thermal management / CPU & GPU DVFS / suspend-resume and power efficiency, USB-C data & role switching, physical keys and Pogo keyboard connector, cameras and LED flash, motion/ALS/proximity sensors, and storage/APFS Data-volume health.
+- **Phase IV — Daily-usability polish and soak testing**: clean ColorOS ↔ macOS dual-boot switching, power efficiency, thermal comfort, multi-day stability and repeated cold-boot health checks (no data corruption).
+
+Full peripheral hardware parameters, verified addresses/firmware paths, and per-subsystem acceptance criteria are in **[`docs/PERIPHERAL_ROADMAP.md`](docs/PERIPHERAL_ROADMAP.md)**.
+
+### Target hardware
 
 | Item | Verified specification |
 |---|---|
-| Device | OPPO Pad 3 (`OPD2405`, board `OP6159L1` / `k6897v1_64`) |
+| Device | OPPO Pad 3 (`OPD2405`, internal `OP6159L1` / `k6897v1_64`) |
 | SoC | MediaTek Dimensity 8350 (**MT6897**) |
 | CPU | **8 cores**: 1× Cortex-A715 3.35 GHz + 3× Cortex-A715 3.20 GHz + 4× Cortex-A510 2.20 GHz |
-| GPU | Arm Mali-**G615 MC6** (Valhall CSF, firmware interface v2.5.0) — *6 GPU cores, distinct from the 8 CPU cores* |
-| Memory / Storage | 12 GB LPDDR5X (`ram_phys_base = 0x40000000`), UFS 4.0 2-lane |
-| Display / Touch | 11.61" 2800×2000 LTPS LCD (CSOT), Novatek NT36532 touch over SPI |
-| Runtime environment | `xun` hypervisor (EL2 traps GIC and SMC), arm64e with PAC, slot `_b` for macOS tests, slot `_a` for ColorOS recovery |
+| GPU | Arm Mali-**G615 MC6** (Valhall CSF, firmware interface v2.5.0) — *6 GPU shader cores, distinct from the 8 CPU cores* |
+| Memory / Storage | 12 GB LPDDR5X (`ram_phys_base = 0x40000000`), UFS 4.0 (SKhynix HN8T…, LUN2 ≈ 238.4 GiB holds Android `sdc`) |
+| Display / Touch / Stylus | 11.61" 2800×2000 CSOT LTPS LCD (dual DSI, DSC 8bpp, 120/144 Hz), Novatek NT36532 touch + pen (SPI 1 MHz), dual KTZ8866 backlight drivers |
+| Audio / Wireless | `mt6897-mt6368` codec + 3× `aw882xx` smart-amp (4-speaker) + Type-C audio (`fsa4480`); MediaTek CONSYS Wi-Fi 6 2×2 160 MHz + BT 5.4 (+ `connsys_gnss` / FM nodes) |
+| Power / Other | MT6375 PMIC + fuel gauge, SC8547A charge pumps / 67W SuperVOOC (VOOC firmware `oplus_vooc_fw_op10.bin`), 67W battery (~9.2–9.5 Ah), cameras + flash (`camisp-l13/l14`, `flashlights_dunhuang`), USB0 `11201000.usb0`, Pogo connector wakeup (`pogo_wakeup`) |
+| Runtime environment | `xun` hypervisor (EL2 traps GIC/SMC), arm64e with PAC, slot `_b` for macOS tests, slot `_a` for ColorOS recovery |
 
-### 2. Milestone status (gated roadmap)
+## 2. Overall Milestone Roadmap
 
-We follow a strict gate sequence `G0 → G1 (M1) → G2 (M2) → G3 → G4 → G5`. A downstream gate is never accepted while an upstream gate regresses.
+We follow strict gate discipline (`cpus=1` is forbidden, one falsifiable variable per run, immediate rollback on regression). Phase I gates G0–G4 are the foundation; they do **not** end the project.
 
-| Gate | Scope | Status |
+| Phase / Gate | Scope | Status |
 |---|---|---|
-| G0 | Clean WP141 baseline rollback, trustworthy telemetry, safe rollback to ColorOS `_a` | **PASS** |
-| G1 / M1 | All **8 CPU cores online** in SMP (`smp=1`, no `cpus=` limit), zero core drop, `launchd` and `WindowServer` survive the full 120 s window, auto-return to ColorOS `_a` | **PASS (2/2 consecutive runs)** |
-| G2 / M2 | `WindowServer` gets past early IPC, `WaitMetal` software-composition patch runs and is verified in `g_m2_diag`, frame/swap counters increase monotonically | **IN PROGRESS — BLOCKED** |
-| G3 | Real `WindowServer` pixels presented on the internal panel via GOP (no forced GOP switch before G2 passes) | Not started |
-| G4 | NT36532 touch events consumed by `WindowServer` and driving the real UI | Not started |
-| G5 | Persistence, long-run stability, power/userspace polish (Wi-Fi/BT/audio only after G3+G4) | Not started |
+| **P1-G0** — Trusted baseline | Clean WP141 baseline, safe one-shot slot rollback to ColorOS `_a` | **PASS** (`sec151`, `sec152`) |
+| **P1-G1 (M1)** — 8-core CPU SMP stability | 8/8 cores online, zero IRQ/CS stalls, `launchd` and `WindowServer` survive full 120 s window, auto-return to `_a` | **PASS (2/2 consecutive runs: `sec158`, `sec159`)** |
+| **P1-G2 (M2)** — WindowServer software composition | Clear early IPC blockers, run `WaitMetal` bypass (`g_m2_diag`), get monotonically increasing frame/swap counts | **IN PROGRESS — BLOCKED on OD `/Search` → `libinfo`** |
+| **P1-G3** — Real desktop on internal panel | `WindowServer` pixels on internal display via `OpdGopDisplay`/native path (no forced GOP switch before G2) | Not started |
+| **P1-G4** — Touch and stylus input | NT36532 finger multi-touch and stylus events into macOS HID driving the real UI | Source built in package; gate validation not started |
+| **P2-GPU** — Native GPU acceleration | Kernel CSF stages **L0/L1/L2/L3 already passed** → next: IOKit GPU provider, IOSurface sharing, Metal plugin/ICD (PanVK/Mesa shader route) | Kernel CSF stages done; Metal user stack pending |
+| **P3-PERIPH** — All peripheral drivers | Display/backlight, stylus, audio/mic, Wi-Fi/BT/GNSS, battery/charging, thermal/DVFS/sleep, USB-C, keys/Pogo, cameras/flash, sensors | Planned with per-device gates — see [`docs/PERIPHERAL_ROADMAP.md`](docs/PERIPHERAL_ROADMAP.md) |
+| **P4-SOAK** — Full-system maturity | Sleep/wake reliability, battery life, sustained performance, ≥10 cold-boot cycles into GUI + all enabled peripherals without `/data` corruption | Not started |
 
-### 3. What has been achieved: the 8-core driver and SMP contribution
+Detailed gated criteria: [`docs/ROADMAP.md`](docs/ROADMAP.md) (original Chinese gate text: [`docs/ROADMAP_MASTER.zh-CN.md`](docs/ROADMAP_MASTER.zh-CN.md)).
 
-> Terminology: **“8-core” means 8 CPU cores in SMP** (MPIDRs `0x81000000`–`0x81000700`, including core C5 at `0x81000500`). The Mali-G615 MC6 GPU bring-up is a separate workstream.
+## 3. Supporting Infrastructure and Drivers Already Working
 
-1. **ArmCpu GIC/IPI and IRQ drain fixes** ([`drivers/ArmCpu/ArmCpu.cpp`](drivers/ArmCpu/ArmCpu.cpp), patch generator [`scripts/bringup/_patch_m1_ipifix.py`](scripts/bringup/_patch_m1_ipifix.py)):
-   - `OPD_ICPENDR_M1_FIX`: on receiving an SPI IPI, clear the software-pended latch via GICD `ICPENDR` **before** invoking `ipi_handler()`, with `dsb sy; isb`, preventing stale/replayed pending IPIs under the `xun` GIC emulation.
-   - Bounded IRQ drain loop (max **64** IRQs per entry, **after** EOIR so EOI is never skipped), preventing IRQ drain starvation of the scheduler.
-   - Consistent IPI target numbering using `ml_get_cpu_number(peer->signalTarget())` to match `IROUTER` routing instead of raw `logicalId & 7`.
-   - Slim timer IRQ callback: re-arm `timer_call` locally (`0x40` flags) first, **zero UFS I/O and zero stack walking in timer IRQ context**.
-2. **Multi-core exec and launchd bring-up**: clean WP141 `kern_exec.c` + `exec-stand-in=/private/apfs_noop` baseline, RAM-backed Data-volume preparation (`dslocal` node templates, `/private/etc`, launchd state directories), and a controlled bridge stage before `WindowServer` exec. Boot arguments keep `smp=1` and never use `cpus=1` or `cs_enforcement_disable`.
-3. **G1 `fix2` — OpenDirectory `installer_mode` union-bindfs bridge** ([patch](patches/xnu/g1-fix1-to-fix2-od-installer-mode.patch), [generator](scripts/bringup/_g1_apply_fix2_patch.py)):
-   - Root cause of the `fix1` reset at `el ≈ 46 s`: `opendirectoryd` opened `/Local/Default`, then failed stage 7 `/Search` and called `_od_panic("Failed to open /Search")` → `_reboot_np(0xc00)` (a real kernel panic/reset).
-   - `fix2` created `/private/etc/rc.cdrom` and `/private/opd_sys_inst/Installation` on the writable RAM Data volume and `MNT_UNION` bindfs-mounted `/private/opd_sys_inst` onto `/System` (`opd_desktop_bindfs_mount`) before OD configuration load. Because union lookups fall back to the lower `/System` on `ENOENT`, `/System/Library` remains fully visible while `/System/Installation` resolves.
-   - Unmodified Apple `opendirectoryd` then natively enters `_od_installer_mode` and survives in its main run loop — **no Apple binary code pages modified and no kernel panic suppression**.
+Beyond the 8-core kernel bring-up below, the tested kernel image links:
+- **`MtkUfs`** (custom MediaTek UFS driver): storage access and raw UFS log pages (S60, S61, panic page 62 `OPDPEV02`). UFS system partitions stay write-protected by design while RAM-mode APFS is writable.
+- **`OpdGopDisplay`** (`libOpdGopDisplay.a` force-loaded): legacy framebuffer hooks present in kernel symbol table (screen switch gated to G3).
+- **Remote shell and observability**: camera-free remote shell (`unixnu_shell.py`, UFS `OPDCMD01`/`OPDLOG01` slots, QR-on-screen report channel, KASLR offline symbolization tools).
+- **Early userspace bring-up**: custom Mach-O execution (CDHash added properly to `trustcache.bin` rather than disabling code signing globally), RAM-backed writable APFS (`md0`/RAM `MtkUfsBlock` + `newfs_apfs` + `mount_apfs`), dyld shared cache mapping, `ioreg` and core utilities working.
 
-**Two-run acceptance evidence** (image `boot-p0-g1-fix2.img`, SHA-256 `4f72016842a6470769b4c67dd141de9b35be3fd2802e801ba1f1ec4c1d1bb58a`; raw summaries in [`evidence/`](evidence/)):
+## 4. Completed 8-Core Contribution (M1 / G1)
+
+> **“8-core” means 8 CPU cores in SMP** (`mpidr=0x81000000..0x81000700`, including C5). GPU CSF bring-up is separate (Section 5).
+
+1. **ArmCpu GIC/IPI and IRQ fixes** ([`drivers/ArmCpu/ArmCpu.cpp`](drivers/ArmCpu/ArmCpu.cpp), [`scripts/bringup/_patch_m1_ipifix.py`](scripts/bringup/_patch_m1_ipifix.py)):
+   - `OPD_ICPENDR_M1_FIX`: clear SPI IPI software-pended latch in GICD `ICPENDR` **before** calling `ipi_handler()` (`dsb sy; isb`).
+   - Bounded IRQ drain (max **64** per entry, **after** EOIR so EOI is never skipped).
+   - IPI target numbering via `ml_get_cpu_number(peer->signalTarget())` matching `IROUTER` routing.
+   - Timer IRQ callback slimmed to local `timer_call` re-arm + atomic counter only (no UFS I/O in IRQ).
+2. **Multi-core exec and launchd baseline**: WP141 `kern_exec.c` + `exec-stand-in=/private/apfs_noop` (`smp=1`), RAM-backed writable Data preparation (`dslocal`, `/private/etc`, launchd state dirs).
+3. **G1 `fix2` — OD installer-mode `MNT_UNION` bindfs** ([patch](patches/xnu/g1-fix1-to-fix2-od-installer-mode.patch)):
+   - Seeded `/private/etc/rc.cdrom` and `/private/opd_sys_inst/Installation` on the RAM Data volume and union-mounted onto `/System` before OD loaded config. Union `ENOENT` fallback keeps `/System/Library` intact while `/System/Installation` resolves.
+   - Unmodified OD entered native `_od_installer_mode`, skipped `/Search` panic/watchdog, and stayed in its main loop. No Apple binary modified.
+
+**Formal acceptance results** (image `boot-p0-g1-fix2.img`, SHA-256 `4f72016842a6470769b4c67dd141de9b35be3fd2802e801ba1f1ec4c1d1bb58a`; raw files in [`evidence/`](evidence/)):
 
 | Metric | `sec158_g1_fix2` | `sec159_g1_fix2` |
 |---|---|---|
-| Distinct CPUs online | 8/8 (all `aff0`–`aff7`, incl. C5) | 8/8 |
-| Per-core `max_irq_ms` / `max_cs_ms` | **0 / 0** on all 8 cores | **0 / 0** on all 8 cores |
-| IRQ/CS stalls > 0.5 s | **0 episodes** on all cores | **0 episodes** on all cores |
-| `launchd` last alive | `119505 ms` (pid 1) | `119860 ms` (pid 1) |
-| `WindowServer` exec & alive | pid 169, `last_alive_el=119505 ms`, `miss_after_seen_ticks=0` | pid 168, `last_alive_el=119860 ms`, `miss_after_seen_ticks=0` |
-| Window end & log integrity | `WP72 LAUNCHD window end el=120s`, checksum OK | `WP72 LAUNCHD window end el=120s`, checksum OK |
-| Post-run state | ColorOS `_a`, `uid=0`, `boot_completed=1` (`ok=true`) | ColorOS `_a`, `uid=0`, `boot_completed=1` (`ok=true`) |
+| CPUs online / stalls | 8/8 (`aff0..aff7`), `max_irq_ms=max_cs_ms=0`, 0 stalls > 0.5 s on all cores | Same — all zero |
+| `launchd` / `WindowServer` alive | pid 1 / pid 169 alive to `119505 ms` (`miss=0`) | pid 1 / pid 168 alive to `119860 ms` (`miss=0`) |
+| Log & rollback | `window end el=120s`, checksum OK, back on `_a` (`uid=0`, `ok=true`) | Same |
 
-Supporting drivers linked into the tested kernel image:
-- **`MtkUfs`** (custom MediaTek UFS storage driver, direct raw UFS log pages for S60/S61/panic page 62).
-- **`OpdGopDisplay`** (`libOpdGopDisplay.a` force-loaded; native legacy framebuffer ABI hooks present in kernel symbol table; GOP screen switch intentionally disabled before G3).
-- **`Mali-G615` probe/bring-up module**: `_opd_mali_probe_entry` and `_opd_mali_bringup_sync` are linked into the kernel image (idle by default unless `-opd_mali_probe` is passed). L0 GPUEB power + LPAE AS0 + CSF `GLB_PING` code compiles cleanly and passes offline parser tests; L2 (CSG ring / buffer mapping / command stream) and L3 (CS job) modules and ring-buffer fix variants compile cleanly. **Full Metal acceleration is not operational yet**, which is why G2 targets SkyLight software composition.
-- **Safe one-shot testing**: exact `misc` `BCAB` slot-block handling (`_b` `tries_remaining=1`, `0x1F`) guarantees a single `_b` attempt and automatic return to ColorOS `_a` without multi-retry loops.
+*Honest boundary:* G1 proves multi-core survival and `WindowServer` process lifetime, not yet GUI initialization.
 
-### 4. Current blocker chain (as of sec260 / swcomp98)
+## 5. GPU Driver Progress — Mali-G615 MC6
 
-All three G2 hard criteria are **not yet met**. The causal chain is now understood down to specific instructions and structure offsets:
+> Driver-internal bring-up stages **L0/L1/L2/L3** (kernel CSF execution) are different from the high-level Metal API roadmap layers in older planning docs.
 
-```text
-G1 fix2 left /etc/rc.cdrom + /System/Installation markers on disk/mounts
-  → OD's native lstat saw both → gBaseSystem (installer mode) = 1
-  → OD skipped _odcache_module_load (stage 9) and never registered libinfo   [sec253 proven]
-
-G2 VFS lstat guard (fstatat_internal returns ENOENT to OD for rc.cdrom markers)
-  → OD now gets gBaseSystem = 0 and takes the NORMAL startup branch
-  → stage 6: opens /Local/Default successfully
-  → stage 7: opens /Search → returns NULL in < 1 s (subsecond!)
-  → __open_node_or_panic calls _od_panic("Failed to open /Search") → reboot(0xc00)
-  → [diagnostic-only] kernel RB_PANIC guard returns EPERM to OD
-  → OD exits via brk #0x1 (status 0x5) and launchd restarts it every ~10 s (ThrottleInterval)
-  → OD loops in crash/restart and NEVER reaches stage 9 _odcache_module_load
-  → libinfo never activates; launchd's libinfo service port backs up (mc ≈ 32)
-  → WindowServer / cfprefsd / powerd block on libinfo-dependent Mach RPC
-  → WindowServer never reaches SkyLight WaitMetal, so M2 patch cannot run and swap counters stay 0
-```
-
-**Key corrections to earlier assumptions (all proven on-device):**
-- The ~180 s early resets were **OD's own `_od_panic` panic records (`OPDPEV02` in UFS page 62)**, not an external watchdog.
-- `/Search` failure is **not** a 10 s `dispatch_group_wait` timeout. Precise timestamps show stage 6 → `/Search` failure takes **well under 1 second**. The ~10 s gaps are launchd's default restart throttling of a rapidly exiting daemon.
-- `log show` is unusable in this bridge environment (always exits with status 65 / `0x4100`).
-
-**Why `/Search` returns NULL — ranked hypotheses:**
-1. **`is_online` returns 0 (Exit B — top suspect)**: `find_and_retain("/Search")` finds the config, but `_odnodeconfig_is_online` (`0x10003faf4`, called at `0x10002fe78`) returns 0 and `0x10002fe7c cbz w0, 0x1000300ec` exits immediately with NULL. Online requires `(ldar [config+0x150] & 5) == 4`. This points to `/Search` statecheck or module dependency (`requiredNodes` / `search.bundle` state) failing or settling non-online.
-2. **`find_and_retain` returns NULL (Exit A — hypothesis ②)**: `/Search` is never registered as a valid top-level config in the default session's RB tree during config folder scanning, even though `/System/Library/OpenDirectory/Configurations/Search.plist` exists on disk. `find_and_retain` fails via `0x10002ffd4` → `x25 = 0` with no timeout.
-3. **Lower probability (hypothesis ③)**: failure after `is_online` inside barrier/nodeopen/group-wait logic (inconsistent with subsecond failure because `connection setup timeout` defaults to 10 s).
-
-**Next planned step (read-only probe D89, prepared offline):**
-- Walk the OD default session RB tree from the kernel via `opd_m2_read_user` (`copyinmap` — never executes OD user code and never panics on unmapped user addresses).
-- Offline-verified layout: default session pointer slot `OD_base + 0x94078` (unslid VA `0x100094078`); session tree at `S + 0x88`; `_rb_tree` `tree+0` root link, `tree+8` info, `info+0x10` link-to-config offset `koff`; left/right child links at `node_link+0` / `node_link+8`; `config = node_link - koff`.
-- `ODNodeConfig` fields: name `CFStringRef` at `+0x48`, state flags u32 at `+0x150` (`(flags & 5) == 4` = online), adjacent flags at `+0x154` (bit 0 skipped by `copy_nodenames`).
-- Probe improvements over D88: cache OD pid and use one `proc_find(cached_pid)` per poll (D88's 900 `proc_find` calls per sample limited it to ~11 samples in 120 s), poll `startup_stage` at ~20 ms once OD is found, walk configs when `stg >= 5`, and take `ts.fp` frame backtraces during `stg == 6/7`.
-- **Important boundary**: the OD `RB_PANIC` interception and VFS `lstat` guard are **diagnostic scaffolding only**. Before G2 acceptance we must fix `/Search` natively and regress back to a clean image without relying on panic interception.
-
-Full reverse-engineering addresses, evidence, and constraints are in [`docs/DEVELOPMENT_STATUS.md`](docs/DEVELOPMENT_STATUS.md).
-
-### 5. Repository layout and how to build
-
-```text
-README.md                         # English + Chinese overview and current blockers
-docs/
-  DEVELOPMENT_STATUS.md           # Deep technical report (English part I, Chinese part II)
-  ROADMAP.md                      # English gate roadmap summary
-  ROADMAP_MASTER.zh-CN.md         # Original gated roadmap (Chinese)
-  handoffs/                       # Latest engineering handoff log (sec255–sec260)
-device/                           # UniXNU format-2 device package (board.toml, DTS, UFS/Touch sources, patches)
-soc-mt6897/                       # MT6897 SoC common package (dts, config, XNU patches)
-uefi/                             # Custom UEFI platform and MT6897Pkg files (requires Mu-Silicium submodules)
-drivers/                          # ArmCpu, Mali-G615 (core/L2/L3), GopDisplay, SwiftShaderPrep, Display probe
-patches/                          # Unified XNU G1 fix2 diffs + G2 diagnostic guard generator
-scripts/                          # Bring-up patchers, build/syntax gates, one-shot runner and metric parser
-evidence/                         # G1 two-run acceptance JSONs, parsed OPDG1M01 metrics, SHA metadata
-```
-
-**Build prerequisites:**
-- Linux x86_64 build container (`opd2405-build` locally via Docker) with `clang-24` targeting `arm64e-apple-ios27.0`, `llvm-objdump`, `llvm-nm`, `ld64.lld`, and a pinned UniXNU checkout (`UniXNU/UniXNU`) plus a legally obtained macOS 27.3 (26C5035r) IPSW.
-- Place `device/` at `/work/unixnu-opd2405` (or adjust the `kits/opd2405` symlink to `device/package`), `soc-mt6897/` as the MT6897 feed, and `drivers/GopDisplay/` at `/work/drivers/GopDisplay`.
-- Run the syntax gates in `scripts/build/` before launching a container build; image build scripts enforce SHA-256 locks on `pcb.c` and `libArmCpu.a` and refuse to overwrite historical verified image hashes.
-- Host test scripts expect environment variables `OPD_WORKSPACE` (local workspace containing `tools/platform-tools` and `tools/unixnu_shell.py`) and `OPD_SERIAL` (your own device's serial number). Only `boot_b` is ever flashed.
-
-**Legal / compliance:** This repository intentionally contains **no Apple binaries, no extracted Apple shared-cache disassemblies, no compiled boot images, and no proprietary GPU firmware blob**. `mali_csffw_blob.h` is generated locally from firmware extracted from your own device with `drivers/MaliG615/tools/convert_firmware.py`.
-
-### 6. Hard engineering constraints for contributors
-
-- Never pass `cpus=1` (or any reduced-core argument) or `cs_enforcement_disable`; keep `smp=1` and multi-core parity.
-- Never modify Apple binary code pages, disable AMFI globally, forge RPC replies/timeouts, or hand-edit `ipc_kmsg`/`ipc_port` linked lists or move `w00t` port rights across queues (already proven to crash OD).
-- Only flash `boot_b`; never `dd` a full `userdata` image or wipe `/data`; do not modify `libShengUfs.a`, `MtkUfsDriver.cpp`, `pcb.c`, or `libArmCpu.a` outside an explicit approved change.
-- Do not fake UI frames or switch GOP to an early test screen before G2 passes. Keep `launchd` and `WindowServer` alive.
-
----
-
-## 中文说明（第二语言）
-
-### 1. 项目目标与硬件平台
-
-本项目通过 [UniXNU](https://github.com/UniXNU/UniXNU) 将 **macOS 27.3（26C5035r，arm64e，XNU 12377.121.6）** 原生移植到 **OPPO Pad 3（OPD2405）** 平板，运行在联发科天玑 8350（MT6897）平台上，底层由 `xun` hypervisor 接管 EL2（GIC 与 SMC 陷入模拟）。设备采用 A/B 双槽位：实验系统刷在 `_b` 槽（`boot_b`），原厂 ColorOS 保留在 `_a` 槽作为安全回退。
-
-最终目标是**内屏显示真正的 macOS WindowServer 桌面并实现触控可用**——拒绝内核自绘假桌面、拒绝 `cpus=1` 单核绕过、拒绝全局关闭 AMFI/代码签名。
-
-> **口径澄清**：“8 核驱动 / 8 核稳定”指的是 **CPU 8 核 SMP**（1×A715 3.35GHz + 3×A715 3.20GHz + 4×A510 2.20GHz，MPIDR `0x81000000`–`0x81000700`）；GPU 是 Mali-**G615 MC6**（6 个 GPU 核），属于另一条 GPU 驱动线。
-
-### 2. 门禁进度（G0–G5）
-
-| 门禁 | 目标 | 当前状态 |
+| Stage | Content | Real-device status |
 |---|---|---|
-| G0 | 精确回滚 WP141 干净基线、可信观测、安全回 ColorOS `_a` | **已通过** |
-| G1 / M1 | **8 核全在线**（`smp=1`、无 `cpus=` 限制）、零掉核、`launchd` 与 `WindowServer` 存活满 120s 窗口、自动回 ColorOS `_a` | **已通过（连续 2 轮验收）** |
-| G2 / M2 | WindowServer 越过早期 IPC，M2 `WaitMetal` 补丁在 `g_m2_diag` 中确认执行，帧/swap 计数单调上升 | **进行中——当前卡点所在** |
-| G3 | 内屏 GOP 显示真实 WindowServer 帧缓冲（G2 未过绝不强开 GOP 切屏） | 未开始 |
-| G4 | NT36532 触控进入 HID/WindowServer 并驱动真桌面 | 未开始 |
-| G5 | 固化启动与长测（外围功能须 G3+G4 后再立项） | 未开始 |
+| **L0** — GPUEB power & clock | GPR13 magic `0x02812969`, GPUEB mbox `INIT_SHARED_MEM` / `POWER_CONTROL(1)` / `COMMIT(target=1, idx=5=350MHz)` (`target=1` only; `dual-buck=0`), BG3D clock gate ungated via `CLR(+0x08)`, `GPU_ID` `0xb8a3xxxx` verified | **PASS** |
+| **L1** — LPAE AS0 + CSF MCU | 4-level LPAE 4K page tables, CSF v2.5.0 firmware loaded into MCU VA window (skipping `PROT` segment, NC shared window `0x04000000`), MCU AUTO start, **`GLB_PING` acked** (`P2M r=300`, `p=1`) | **PASS** |
+| **L2** — CSG ring + BO/LPAE mapping + first CS stream job | CSG0 START + `ENDPOINT_CONFIG` acked, 16 KiB CS ring submitted, 5-instruction CS stream executes and **writes test magic words into target BO verified by CPU** | **PASS (`L2=300`)** |
+| **L3** — Multi-BO isolation & stress | **16 independent BO cookie/isolation tests** and **256 back-to-back job submissions** with zero faults | **PASS (`L3 r=300 bo=16 iso=16`, `S ok=256 fl=0 f=0`)** |
 
-### 3. 已完成的 8 核驱动与多核贡献
+- **Verified library combination**: L1 `libOpdMali.a` built from `drivers/MaliG615_main` (archived here at [`drivers/MaliG615/core/`](drivers/MaliG615/core/)) plus L2Fix/L3Fix from [`drivers/MaliG615/L3/ring_fix/src/`](drivers/MaliG615/L3/ring_fix/src/), invoked via `python tools/unixnu_shell.py --mali --timeout 90` (`flags=2`, WP60 Phase B). Summary metadata in [`evidence/gpu_l2_l3_summary.json`](evidence/gpu_l2_l3_summary.json).
+- **Three ring bugs fixed by `ring_fix`** (the reason later UAPI submissions used to time out after `run_test`):
+  1. CSG restart reset host `sRingInsert=0` while hardware `extract` stayed 40 → `insert == extract` looked like an empty ring; fixed with persistent monotonic counters.
+  2. 40-byte jobs drifted across 64-byte cache lines, letting the CS prefetcher cache stale unwritten instructions; fixed by 64-byte cache-line alignment with NOP padding.
+  3. Ring was treated as linear (stopped at 409 jobs / `-924`) with multiple writers racing; fixed by circular wrap (`insert & (ringSize-1)`) and routing all jobs through one locked L2Fix engine.
+- **Critical hardware polarity rule**: MT6897 BG3D gate uses non-inverted `setclr` — **write `CLR (0x08)` to UNGATE/enable clock (STA→0)**, write `SET (0x04)` to gate OFF. Older notes had this backwards and caused SError `esr=0xbe000011` on `GPU_ID` read; `MaliG615_main` already has the fix.
+- **What remains for GPU**: full user-space **Metal acceleration** is **not** complete yet — next steps are IOKit GPU provider (`IOGPUFamily`/`IOAccelerator` compatibility), IOSurface backing-store sharing, Metal plugin bundle (`MetalPluginName`, CDHash in `trustcache.bin` — never global CS disable), and Metal shader → SPIR-V → **Mesa PanVK/Panfrost** for Mali Valhall (reference: `SuperProgramer64/iPocOS` on G615 MC6; Adreno-only `NativeMetal` is not directly reusable). Interim GUI bring-up uses software composition (`opd-ws-swcomp`) to decouple desktop bring-up from Metal stack completion.
 
-1. **ArmCpu 中断/IPI 修复**（`drivers/ArmCpu/ArmCpu.cpp`、`scripts/bringup/_patch_m1_ipifix.py`）：
-   - `OPD_ICPENDR_M1_FIX`：收到 SPI IPI 后先写 GICD `ICPENDR` 清掉软件 pending 锁存（带 `dsb sy; isb`）再调 `ipi_handler()`，消除 `xun` GIC 模拟下陈旧 IPI 反复触发；
-   - IRQ 排空循环上限 **64** 次/轮，且放在 **EOIR 之后**（绝不漏 EOI），防止中断排空饿死调度；
-   - IPI 目标核编号统一改用 `ml_get_cpu_number(peer->signalTarget())`，与 `IROUTER` 路由配置一致；
-   - 定时器中断回调瘦身：先本地重排 `timer_call`，中断上下文内**零 UFS I/O、零栈扫描**，监控线程恢复 `IOSleep(500)`。
-2. **多核 exec 与 launchd 拉起基线**：WP141 `kern_exec.c` + `exec-stand-in=/private/apfs_noop`，启动前准备 RAM 数据盘 `dslocal` 模板、`/private/etc` 和 launchd 状态目录；`smp=1` 多核全程在线。
-3. **G1 `fix2`（原生 `_od_installer_mode` 联合挂载方案）**：
-   - `fix1` 在 `el≈46s` 复位的原因：OD 打开 `/Local/Default` 后在 stage 7 打开 `/Search` 失败，走 `_od_panic` → `_reboot_np(0xc00)` 真内核 panic。
-   - `fix2` 在可写 RAM Data 盘生成 `/private/etc/rc.cdrom` 与 `/private/opd_sys_inst/Installation`，在 OD 加载配置前用 `MNT_UNION` 把 `/private/opd_sys_inst` 联合 bindfs 挂到 `/System`。`ENOENT` 会自动回退下层 `/System`，因此 `/System/Library` 完整可见。
-   - 效果：未改一个 Apple 二进制字节，OD 原生置 `_od_installer_mode=1`、跳过 `/Search` 与看门狗，正常进入主循环存活。
-4. **两轮正式验收实测数据**（镜像 SHA-256 `4f720168…`）：
-   - 两轮 8/8 核全部在线（含此前掉队的 C5 `0x81000500`），每核 `max_irq_ms=0`、`max_cs_ms=0`，>0.5s 停滞次数全 0；
-   - `launchd` pid 1 全程存活，`WindowServer` 均被 exec（pid 169 / 168）并存活到窗口末尾（119.505s / 119.860s）；
-   - 两轮均打印 `WP72 LAUNCHD window end el=120s`、日志校验和通过，并自动回到 ColorOS `_a`（`uid=0`、`boot_completed=1`）。
-   - **诚实边界**：G1 的 `WindowServer` 存活指进程仍在且未退出，**不等于桌面已经初始化完成或上屏**（其主线程当时仍阻塞在 Mach IPC 上）。
-5. **其它已链入内核的驱动与安全兜底**：
-   - `MtkUfs` UFS 存储驱动（支撑 UFS 直写日志页 S60/S61/page 62）；`OpdGopDisplay`（`libOpdGopDisplay.a` 强链，符号在内核表内，GOP 切屏留到 G3）；Mali-G615 探针入口 `_opd_mali_probe_entry` / `_opd_mali_bringup_sync` 已链入内核（默认不带 `-opd_mali_probe` 时保持 idle；L0/L1 编译与离线解析测试通过，L2/L3 及 `ring_fix` 源码编译通过；**Metal 加速尚未打通**，所以 G2 走软件合成绕过 Metal）。
-   - `misc` `BCAB` 槽位块精确写入 `_b` `tries=1`（`0x1F`），保证只试启动一次 `_b` 后必回 `_a`，避免连着重试 7 次。
+## 6. Current Blocker (Gate G2) — OD `/Search` Fast Failure and `libinfo`
 
-### 4. 当前卡点（截至 sec260 / swcomp98）：`libinfo` 未注册 ← OD `/Search` 亚秒级快速失败
+All three G2 hard criteria are not yet met. Verified causal chain:
 
-因果链已经实锤到指令地址和字段偏移：
+```text
+G1 fix2 left /etc/rc.cdrom + /System/Installation markers
+  → OD set gBaseSystem=1 (installer mode) and skipped stage 9 _odcache_module_load (libinfo never loaded)
 
-1. **G1 `fix2` 的历史副作用**：留在文件系统里的 `/etc/rc.cdrom` + `/System/Installation` 标记让 OD 原生判断 `gBaseSystem=1`（安装盘模式），从而跳过 stage 9 `_odcache_module_load` 和 `libinfo` 注册（sec253 D80 纯读实证：stage=13、`gBaseSystem=1`、`SystemCache` bundle 指针已就绪）。
-2. **G2 VFS `lstat` 守卫（`swcomp92` 起）**：在内核 `fstatat_internal` 中仅对 `opendirectoryd` 的 `UIO_USERSPACE` `lstat` 把这 3 个标记路径返回 `ENOENT`。效果立竿见影：`gBaseSystem=0`，OD 走正常分支，stage 6 `/Local/Default` 成功打开。
-3. **新暴露的卡点：stage 7 `/Search` 亚秒级失败**：
-   - `__open_node_or_panic` 调 `_odnode_open_name_with_options` → `_odpidinfo_copy_node_internal` 返回 NULL，随后调 `_od_panic("Failed to open /Search")` → `_reboot_np(0xc00)`。
-   - 推翻两个旧误判：① 早先 ~180s 提前复位**不是外部看门狗**，而是 OD panic 写 UFS page 62（`OPDPEV02`）后复位；② `/Search` **不是 10 秒 `dispatch_group_wait` 超时**——sec260 精确时序证明从 stage 6 到 `/Search` 失败只用了**不到 1 秒**，之后约 10s 的间隔是 launchd 对秒退 daemon 的默认重启节流（`ThrottleInterval≈10s`）。
-4. **诊断期 `RB_PANIC` 护航（非最终修复）**：在 `kern_xxx.c` 对 `opendirectoryd` 的 `reboot(RB_PANIC)` 返回 `EPERM`，阻止内核 panic。OD 随后执行 `brk #0x1` 以普通异常退出，由 launchd 隔 ~10s 重启一次；整机在 0 data abort、0 内核 panic 下跑满 120s 并干净回 ColorOS `_a`。
-5. **下游连锁阻塞**：OD 反复重启且永远走不到 stage 9 `_odcache_module_load` → `libinfo` 不激活（launchd 的 `com.apple.system.opendirectoryd.libinfo` 端口消息积压 `mc≈32`）→ `WindowServer`/`cfprefsd`/`powerd` 卡在等 `libinfo` 的 Mach RPC 上 → WindowServer 到不了 SkyLight `WaitMetal`，M2 补丁和帧计数无法推进，G2 三项硬标准均未达成。
+VFS lstat guard (fstatat_internal returns ENOENT to OD for those markers)
+  → OD now runs NORMAL branch (gBaseSystem=0) and opens stage 6 /Local/Default OK
+  → stage 7: opening /Search returns NULL in < 1 second (subsecond!)
+  → _od_panic("Failed to open /Search") → reboot(RB_PANIC)
+  → [diagnostic-only] kern_xxx.c RB_PANIC shield returns EPERM → OD exits via brk #0x1 (status 0x5)
+  → launchd restarts OD after ~10 s (ThrottleInterval); OD never reaches stage 9
+  → libinfo never registers; launchd libinfo port backlogs (mc ≈ 32)
+  → WindowServer / cfprefsd / powerd block on libinfo RPC before reaching SkyLight WaitMetal
+```
 
-**`/Search` 返回 NULL 的假设排序：**
-- **最可能①（出口 B：`is_online` 返回 0）**：`find_and_retain` 已找到 `/Search` 的 config，但 `_odnodeconfig_is_online`（`0x10003faf4`）返回 0，`0x10002fe7c cbz w0, 0x1000300ec` 立即返回 NULL。online 判据为 `(ldar [config+0x150] & 5) == 4`。怀疑 statecheck 失败或 `Search` 模块 `requiredNodes`/`odm_initialize` 依赖未就绪。
-- **最可能②（出口 A：`find_and_retain` 返回 NULL）**：`Search.plist` 虽在 `/System/Library/OpenDirectory/Configurations/` 下存在，但扫描注册时未作为有效顶层 config 进入默认 session 的 RB 树；`find_and_retain` 在 `0x10003009c` 置 `x25=0` 无超时直接返回 NULL。
-- **较低概率③**：`is_online` 通过后在 barrier_sync / nodeopen 复用或 connection group 等待分支失败（默认 `connection setup timeout` 为 10s，与亚秒失败不太吻合）。
+- **Two old myths disproved**: ~180 s resets were OD's own panic records in UFS page 62, not an external watchdog; `/Search` does **not** wait 10 s (the ~10 s gaps are launchd restart throttling). `log show` exits with code 65 here.
+- **Ranked hypotheses for `/Search` NULL**: ① `is_online` returns 0 (`(ldar [config+0x150] & 5) != 4` at `0x10002fe7c`, config exists but module/statecheck not online); ② `find_and_retain("/Search")` returns NULL (`0x10002ffd4`/`0x10003009c`, config never registered in session RB tree at `S+0x88`); ③ less likely inner barrier/connection failure.
+- **Next step (D89)**: read-only kernel traversal of OD default session RB tree (`[OD_base+0x94078]` session, `S+0x88` tree, `info+0x10` `koff`, `config+0x48` CFString name, `config+0x150` flags), low-overhead cached-pid polling (~20 ms) and `ts.fp` backtraces during `stg=6/7`. `RB_PANIC` shield and VFS guard are **diagnostic scaffolding only** — G2 acceptance requires fixing `/Search` natively and regressing to a clean image.
 
-**下一步 D89 方案（纯只读直读 OD 用户态内存，离线布局已全部核准）：**
-- 默认 session 单例指针槽：`OD_base + 0x94078`（未滑移 VA `0x100094078`）；session 的 config RB 树在 `S + 0x88`。
-- 已从 `libsystem_c` 的 `_rb_tree_iterate`（共享缓存 `0x18061b868`）等函数反汇编核准 RB 树结构：`tree+0` 根节点 link 指针，`tree+8` info 指针，`info+0x10` 为 link 到 config 的偏移 `koff`；子节点指针在 `node_link+0`（左）与 `node_link+8`（右），`config = node_link - koff`。
-- `ODNodeConfig` 字段：`+0x48` 名称 CFStringRef；`+0x150` flags（online：`(flags&5)==4`）；`+0x154` 相邻 flags（`copy_nodenames` 跳过 bit0=1 的 config）。
-- 采样优化：找到 OD 后缓存 pid，每次只调一次 `proc_find(cached_pid)`（D88 每次 900 次 `proc_find` 导致 120s 只采到 11 个有效样本），20ms 高频轮询 `startup_stage`，`stg>=5` 时遍历 config 树打印 `/Search` 与 `/Local` 的 flags，并在 `stg=6/7` 用 `ts.fp` 做安全帧回溯抓 `_odpidinfo_copy_node_internal` 调用点。
-- **最终验收红线**：`RB_PANIC` 拦截和 VFS `lstat` 守卫只是诊断脚手架；G2 验收前必须原生修好 `/Search` 并回退到不依赖这些拦截的干净镜像，再连续跑 2 轮验收。
+Full details, addresses, and RB-tree layout: [`docs/DEVELOPMENT_STATUS.md`](docs/DEVELOPMENT_STATUS.md).
 
-详细技术细节见 [`docs/DEVELOPMENT_STATUS.md`](docs/DEVELOPMENT_STATUS.md) 的中文部分，完整原始路线图见 [`docs/ROADMAP_MASTER.zh-CN.md`](docs/ROADMAP_MASTER.zh-CN.md)。
+## 7. Repository Layout, Build and Safety Rules
+
+```text
+README.md / README.zh-CN.md             # One-click switchable EN / ZH overviews
+LICENSE                                 # BSD-2-Clause-Patent license for project-original work
+THIRD_PARTY_LICENSES.md                 # Third-party license and proprietary-artifact policy
+docs/
+  DEVELOPMENT_STATUS.md (+ .zh-CN.md)   # Deep technical status (EN / ZH separate files)
+  ROADMAP.md (+ .zh-CN.md)              # Updated full-scope gated roadmap (EN / ZH)
+  PERIPHERAL_ROADMAP.md (+ .zh-CN.md)   # All-peripheral hardware matrix, parameters & acceptance gates
+  ROADMAP_MASTER.zh-CN.md               # Historical Dec 28 G0–G5 roadmap (preserved)
+  handoffs/                             # Latest session handoff (sec255–sec260)
+device/                                 # UniXNU device package (board.toml, DTS, MtkUfs, TouchNT36532, patches)
+soc-mt6897/                             # MT6897 SoC common package
+uefi/                                   # OPD2405 UEFI platform and MT6897Pkg sources
+drivers/                                # ArmCpu, Mali-G615 (L1 core, L2/L3 ring_fix), GopDisplay, etc.
+patches/                                # G1 fix2 unified diffs and G2 diagnostic guard generator
+scripts/                                # Patchers, build/syntax gates, host runner and metrics parser
+evidence/                               # G1 two-run acceptance and GPU L2/L3 result metadata
+```
+
+**Safety and engineering red lines:**
+- Only flash `boot_b`; pre-arm `misc->_a` (`BCAB` `tries=1` = `0x1F` for `_b`); never `dd` full `userdata` or wipe `/data`; keep ColorOS UFS root/system write-protected.
+- Never pass `cpus=1` or `cs_enforcement_disable`; never modify Apple binary code pages; add custom code CDHashes to `trustcache.bin` via supported trust paths rather than breaking code-signature context setup.
+- Do not touch `libShengUfs.a`, `MtkUfsDriver.cpp`, `pcb.c`, or `libArmCpu.a` outside explicit approved changes (verify script SHA assertions).
+- No fake UI wallpaper, no forged RPC replies/timeouts, no cross-queue `w00t` port moves, no hand-editing `ipc_kmsg` lists, no `log show`.
+- Host scripts use `OPD_WORKSPACE` and `OPD_SERIAL` environment variables instead of hardcoded personal paths or device serial numbers.
+
+## License
+
+Project-original code, patches, scripts, and documentation are licensed under **[BSD-2-Clause-Patent](LICENSE)** (matching UniXNU/ArmCpu and Project Mu). Bundled third-party files (e.g., Nayuki QR library under MIT, modified ArmCpu) keep their original licenses — see [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md). Apple and vendor firmware binaries are not redistributed.
