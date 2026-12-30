@@ -13,7 +13,7 @@
 
 ---
 
-## 1. Ultimate Goal — Full Hardware Driver Completeness, Not Just Screen + Touch
+## 1. Ultimate Goal — Full Hardware Driver Completeness
 
 **Our goal is to make every hardware subsystem and peripheral on the OPPO OPD2405 work properly under native macOS 27.3 — a genuinely usable macOS tablet, not merely "screen lights up + touch works".**
 
